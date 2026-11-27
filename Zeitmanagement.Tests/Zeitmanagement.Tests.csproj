@@ -40,6 +40,7 @@
   <ItemGroup>
     <Compile Include="..\TimeTracker.cs" Link="Linked\TimeTracker.cs" />
     <Compile Include="..\TimeTracker.Controlling.cs" Link="Linked\TimeTracker.Controlling.cs" />
+    <Compile Include="..\TimeTracker.Calendar.cs" Link="Linked\TimeTracker.Calendar.cs" />
     <Compile Include="..\TimeTracker.Export.cs" Link="Linked\TimeTracker.Export.cs" />
     <Compile Include="..\TimeTracker.Plugins.cs" Link="Linked\TimeTracker.Plugins.cs" />
     <Compile Include="..\TimeTracker.Todo.cs" Link="Linked\TimeTracker.Todo.cs" />
@@ -77,6 +78,7 @@
     <Compile Include="..\Helpers\PdfExporter.cs" Link="Linked\PdfExporter.cs" />
     <Compile Include="..\Helpers\SafeFile.cs" Link="Linked\SafeFile.cs" />
     <Compile Include="..\Helpers\RoundingOptions.cs" Link="Linked\RoundingOptions.cs" />
+    <Compile Include="..\Helpers\WorkCalendar.cs" Link="Linked\WorkCalendar.cs" />
     <Compile Include="..\Helpers\ProjectHours.cs" Link="Linked\ProjectHours.cs" />
     <Compile Include="..\Helpers\ProjectFilter.cs" Link="Linked\ProjectFilter.cs" />
     <Compile Include="..\Helpers\SapBookingCalculator.cs" Link="Linked\SapBookingCalculator.cs" />

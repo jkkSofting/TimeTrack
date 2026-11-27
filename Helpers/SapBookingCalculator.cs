@@ -189,6 +189,9 @@ namespace Zeitmanagement.Helpers
         /// <summary>Höchste Arbeitszeit eines Tages in Minuten; alles darüber wird auf den nächsten Tag gerechnet.</summary>
         public const int MaxDayMinutes = 600;
 
+        /// <summary>So viele Tage hinter der letzten Buchung wird höchstens nach einem Arbeitstag für den Übertrag gesucht.</summary>
+        private const int MaxCarryDays = 120;
+
         /// <summary>Gesetzlich nötige Pause: über 9 h 45 min, über 6 h 30 min, sonst keine.</summary>
         public static int RequiredBreakMinutes(int workMinutes)
         {
@@ -301,7 +304,7 @@ namespace Zeitmanagement.Helpers
         /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
         /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
         /// </summary>
-        private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay)
+        private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
         {
             var plans = new List<DayPlan>();
             if (byDay.Count == 0) return plans;
@@ -315,13 +318,15 @@ namespace Zeitmanagement.Helpers
             while (date <= lastData || carry.Count > 0 || held.Count > 0)
             {
                 if (lastAllowedDay.HasValue && date > lastAllowedDay.Value) break;
+                if (date > lastData.AddDays(MaxCarryDays)) break; // Schutz, falls (fast) jeder Tag gesperrt ist
 
-                // Auf Samstag und Sonntag wird nichts übertragen: der Übertrag wartet bis zum nächsten Werktag.
+                // Auf Wochenenden, Feiertage und Urlaub wird nichts übertragen: der Übertrag wartet bis zum nächsten freien Arbeitstag.
                 if (carry.Count > 0 || held.Count > 0)
                 {
-                    bool weekend = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday;
+                    bool blocked = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday
+                                   || (isNonWorkingDay != null && isNonWorkingDay(date));
                     var combined = Append(held, carry);
-                    if (weekend) { held = combined; carry = new List<Entry>(); }
+                    if (blocked) { held = combined; carry = new List<Entry>(); }
                     else { carry = combined; held = new List<Entry>(); }
                 }
 
@@ -393,7 +398,12 @@ namespace Zeitmanagement.Helpers
 
         public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs)
         {
-            return Calculate(inputs, null);
+            return Calculate(inputs, null, null);
+        }
+
+        public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month)
+        {
+            return Calculate(inputs, month, null);
         }
 
         /// <param name="month">
@@ -401,7 +411,11 @@ namespace Zeitmanagement.Helpers
         /// Vormonats) dienen nur dazu, übertragene Zeit korrekt einzurechnen. Zeit, die über das Monatsende hinaus
         /// übertragen würde, wird am letzten Tag als übertragen ausgewiesen, aber nicht mehr verrechnet.
         /// </param>
-        public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month)
+        /// <param name="isNonWorkingDay">
+        /// Tage, auf die keine Zeit übertragen werden darf (Feiertage, Urlaub); Samstag und Sonntag gelten immer.
+        /// Eigene Buchungen auf solchen Tagen werden normal verrechnet.
+        /// </param>
+        public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month, Func<DateTime, bool> isNonWorkingDay)
         {
             var result = new SapMonthResult();
             var monthProjects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
@@ -415,7 +429,7 @@ namespace Zeitmanagement.Helpers
 
             DateTime? monthStart = month.HasValue ? new DateTime(month.Value.Year, month.Value.Month, 1) : (DateTime?)null;
             DateTime? monthEnd = monthStart.HasValue ? monthStart.Value.AddMonths(1).AddDays(-1) : (DateTime?)null;
-            var plans = PlanDays(byDay, monthEnd);
+            var plans = PlanDays(byDay, monthEnd, isNonWorkingDay);
 
             foreach (var plan in plans)
             {

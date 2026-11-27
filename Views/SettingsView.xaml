@@ -378,6 +378,82 @@
                         </StackPanel>
                     </Border>
 
+                    <!--  Arbeitskalender: Bundesland und Urlaub  -->
+                    <Border Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <StackPanel Style="{StaticResource CardHeader}">
+                                <TextBlock Style="{StaticResource CardIcon}" Text="&#xE787;" />
+                                <TextBlock Style="{StaticResource Text.Section}" Text="Feiertage &amp; Urlaub" />
+                            </StackPanel>
+
+                            <Border BorderThickness="0" Style="{StaticResource SettingRow}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <ComboBox
+                                            Width="300"
+                                            DockPanel.Dock="Right"
+                                            DisplayMemberPath="Name"
+                                            ItemsSource="{Binding FederalStateOptions}"
+                                            SelectedValue="{Binding SelectedFederalState, Mode=TwoWay}"
+                                            SelectedValuePath="Code" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource Text.Body}"
+                                            Text="Bundesland" />
+                                    </DockPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Bestimmt die gesetzlichen Feiertage. Auf Wochenenden, Feiertage und Urlaub überträgt die SAP-Verrechnung keine Arbeitszeit über 10 Stunden. Wird sofort gespeichert." />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingRow}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Text.Body}" Text="Urlaub eintragen" />
+                                    <StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+                                        <DatePicker
+                                            Width="130"
+                                            SelectedDate="{Binding NewVacationFrom, Mode=TwoWay}"
+                                            ToolTip="Erster Urlaubstag" />
+                                        <TextBlock
+                                            Margin="8,0"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource Text.Muted}"
+                                            Text="bis" />
+                                        <DatePicker
+                                            Width="130"
+                                            SelectedDate="{Binding NewVacationTo, Mode=TwoWay}"
+                                            ToolTip="Letzter Urlaubstag (leer = nur der erste Tag)" />
+                                    </StackPanel>
+                                    <DockPanel Margin="0,8,0,0">
+                                        <Button
+                                            Margin="8,0,0,0"
+                                            Command="{Binding AddVacationCommand}"
+                                            Content="Hinzufügen"
+                                            DockPanel.Dock="Right"
+                                            Style="{StaticResource Button.Secondary}" />
+                                        <TextBox Text="{Binding NewVacationNote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Notiz (optional)" />
+                                    </DockPanel>
+                                    <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding Vacations}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,3">
+                                                    <Button
+                                                        Command="{Binding DeleteCommand}"
+                                                        Content="Entfernen"
+                                                        DockPanel.Dock="Right"
+                                                        Style="{StaticResource Button.Link}" />
+                                                    <TextBlock VerticalAlignment="Center" Style="{StaticResource Text.Body}">
+                                                        <Run Text="{Binding Text, Mode=OneWay}" />
+                                                        <Run Foreground="{DynamicResource Theme.TextMuted}" Text="{Binding Note, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
                     <!--  Automatisierung  -->
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>

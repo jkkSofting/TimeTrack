@@ -131,7 +131,7 @@ namespace Zeitmanagement.ViewModel
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
 
-            var result = SapBookingCalculator.Calculate(inputs, _month);
+            var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay);
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
