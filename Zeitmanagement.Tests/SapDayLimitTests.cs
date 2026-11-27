@@ -147,6 +147,35 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
+        public void Excess_skips_holidays_and_vacation()
+        {
+            var fri = Mon.AddDays(4); // 13.11.2026
+            var calendar = new WorkCalendar("", new[]
+            {
+                new VacationPeriod { From = Mon.AddDays(8), To = Mon.AddDays(9) }   // Di 17. und Mi 18.
+            });
+            Func<DateTime, bool> blocked = d => d == Mon.AddDays(7) || calendar.IsNonWorkingDay(d);   // Mo 16. als Feiertag
+
+            var r = SapBookingCalculator.Calculate(new[] { In(fri, 8, 0, 19, 0) }, null, blocked);
+            Assert.Equal(new[] { fri, Mon.AddDays(10) }, r.Days.Select(d => d.Date).ToArray());   // Do 19.
+        }
+
+        [Fact]
+        public void Own_bookings_on_a_holiday_are_still_calculated_normally()
+        {
+            var holiday = Mon.AddDays(1);
+            var r = SapBookingCalculator.Calculate(new[] { In(holiday, 8, 0, 12, 0) }, null, d => d == holiday);
+            Assert.Equal(240, r.Days.Single().ExternalMin);
+        }
+
+        [Fact]
+        public void A_calendar_that_blocks_everything_does_not_loop_forever()
+        {
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 19, 0) }, null, d => true);
+            Assert.Single(r.Days);
+        }
+
+        [Fact]
         public void Excess_cascades_over_several_days()
         {
             // 22 h an einem Tag: 10 h bleiben, 10 h am Folgetag, 2 h am übernächsten
