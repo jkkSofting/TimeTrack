@@ -53,6 +53,12 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
+            new ChangelogRelease("2026.49.0", new DateTime(2026, 11, 27), "Tagesgrenze in der SAP-Verrechnung",
+                Neu("Die SAP-Verrechnung kennt jetzt die Tagesgrenze von 10 Stunden: Arbeitest du an einem Tag länger (parallele Buchungen zählen einmal), wird die Zeit danach auf den nächsten Tag gerechnet und dort hinter deine eigenen Buchungen gesetzt. Reicht auch der nächste Tag nicht, geht der Rest weiter. Das gilt auch über den Monatswechsel hinweg."),
+                Neu("Übertragene Stunden sind sichtbar: Die Tageskarte zeigt „↷ +1:00 h übertragen“ oder „↷ −1:00 h übertragen“, Erklärzeilen nennen die beteiligten Tage, übernommene Abschnitte erklären sich im Tooltip, und eine Kennzahl „Übertragen“ summiert den Monat."),
+                Neu("Beginn und Ende der betroffenen Tage werden angepasst, samt Pause: Wurde die gesetzliche Pause (über 6 Stunden 30 Minuten, über 9 Stunden 45 Minuten) nicht oder nicht ganz gemacht, ergänzt die SAP-Verrechnung sie und verschiebt das Ende entsprechend. Die ergänzte Pause erscheint grau in der Zeitleiste."),
+                Verbessert("Buchungen, Auswertungen und Exporte bleiben unverändert; nur die SAP-Verrechnung rechnet mit der Tagesgrenze.")),
+
             new ChangelogRelease("2026.48.1.1", new DateTime(2026, 11, 27), "Korrektur der Filterleiste und Hotfix-Versionen",
                 Behoben("In der Filterleiste der Seite „Projekte“ zeigten „Rundung“ und „Sortieren nach“ im geschlossenen Zustand den Typnamen des Eintrags statt der gewählten Option. Jetzt steht dort wieder der tatsächliche Wert."),
                 Verbessert("Versionsnummern mit vierter Stelle, etwa 2026.48.1.1, werden unterstützt: Die Update-Prüfung erkennt sie als neuer als 2026.48.1, und „Hilfe & Neuigkeiten“ führt sie als eigene Version. So lassen sich Hotfixes veröffentlichen, ohne die Versionsnummer weiterzuzählen.")),
