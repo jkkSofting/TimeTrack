@@ -89,6 +89,7 @@
     </ApplicationDefinition>
     <Compile Include="TimeTracker.cs" />
     <Compile Include="TimeTracker.Controlling.cs" />
+    <Compile Include="TimeTracker.Calendar.cs" />
     <Compile Include="TimeTracker.Export.cs" />
     <Compile Include="TimeTracker.Plugins.cs" />
     <Compile Include="TimeTracker.Todo.cs" />
@@ -128,6 +129,7 @@
     <Compile Include="Helpers\ProjectFilter.cs" />
     <Compile Include="Helpers\ProjectHours.cs" />
     <Compile Include="Helpers\RoundingOptions.cs" />
+    <Compile Include="Helpers\WorkCalendar.cs" />
     <Compile Include="Helpers\SafeFile.cs" />
     <Compile Include="Helpers\SapBookingCalculator.cs" />
     <Compile Include="Helpers\SessionActivityMonitor.cs" />
