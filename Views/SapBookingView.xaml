@@ -326,6 +326,14 @@
                                             Text="Arbeitszeit" />
                                         <TextBlock Style="{StaticResource Text.Body}" Text="{Binding SpanText}" />
                                         <TextBlock Style="{StaticResource Muted}" Text="{Binding RangeText}" />
+                                        <TextBlock
+                                            Margin="0,2,0,0"
+                                            FontSize="11"
+                                            Foreground="{DynamicResource Theme.Text}"
+                                            Text="{Binding TransferText}"
+                                            TextWrapping="Wrap"
+                                            ToolTip="Mehr als 10 Stunden an einem Tag: die Zeit danach wird auf den nächsten Tag gerechnet, Pausen werden ergänzt."
+                                            Visibility="{Binding HasTransfer, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
                                     <!--  Zeitleiste, Erklärung, Speicher  -->

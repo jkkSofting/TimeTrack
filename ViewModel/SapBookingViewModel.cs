@@ -23,6 +23,12 @@ namespace Zeitmanagement.ViewModel
         private const double LaneHeight = 18.0;
         private const double SurplusTrackHeight = 8.0;
 
+        /// <summary>
+        /// So viele Tage vor dem Monat werden mitgelesen, damit Zeit, die über die Tagesgrenze von 10 Stunden
+        /// hinaus aus dem Vormonat übertragen wird, auch am Monatsanfang richtig ankommt.
+        /// </summary>
+        private const int CarryLookbackDays = 7;
+
         // Farben aus der Kategoriepalette des aktuellen Themes; die Legende der View nutzt
         // dieselben Schlüssel (Theme.Data0..4, Theme.DataNeutral).
         private static Brush ExternalBrush => ThemeManager.GetBrush("Theme.Data0");
@@ -108,7 +114,7 @@ namespace Zeitmanagement.ViewModel
 
             var inputs = new List<SapBookingInput>();
             _projectRounding.Clear();
-            foreach (var e in db.GetTimeEntriesBetween(first, last))
+            foreach (var e in db.GetTimeEntriesBetween(first.AddDays(-CarryLookbackDays), last))
             {
                 if (!TryParseMinutes(e.Startzeit, out var s) || !TryParseMinutes(e.Endzeit, out var en) || en <= s)
                     continue;
@@ -125,7 +131,7 @@ namespace Zeitmanagement.ViewModel
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
 
-            var result = SapBookingCalculator.Calculate(inputs);
+            var result = SapBookingCalculator.Calculate(inputs, _month);
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
@@ -149,6 +155,8 @@ namespace Zeitmanagement.ViewModel
             Kpis.Add(new SapKpiVM("Arbeitszeit", Fmt(r.SpanMin), "erste bis letzte Buchung, je Tag", TextBrush));
             if (r.RoundedUpMin > 0.5)
                 Kpis.Add(new SapKpiVM("Aufgerundet", Fmt(r.RoundedUpMin), "durch die Rundung der Projekte dazugekommen", RoundedBrush));
+            if (r.CarriedOutMin > 0.5)
+                Kpis.Add(new SapKpiVM("Übertragen", Fmt(r.CarriedOutMin), "über 10 h am Tag: auf den Folgetag gerechnet", TextBrush));
             Kpis.Add(new SapKpiVM("Extern", Fmt(r.ExternalMin), "vom Kunden bezahlt, wird voll gebucht", ExternalBrush));
             Kpis.Add(new SapKpiVM("Intern (Buchungen)", Fmt(r.InternalGrossMin), "alle internen Buchungen brutto", InternalBookedBrush));
             Kpis.Add(new SapKpiVM("Gedeckt durch Extern", Fmt(r.CoveredByExternalMin), "intern, parallel zu extern: entfällt", CoveredExternalBrush));
@@ -171,6 +179,8 @@ namespace Zeitmanagement.ViewModel
                 StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss ließen sich bis zum Monatsende nicht mehr mit internen Zeiten verrechnen " +
                              "und sind tatsächliche Überstunden.";
 
+            if (r.CarriedOutMin > 0.5)
+                StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Tag übertragen; die Tageskarten zeigen die angepassten Zeiten.";
             if (r.RoundedUpMin > 0.5)
                 StatusNote += " Die SAP-Werte enthalten aufgerundete Zeit (Rundung pro Projekt).";
         }
@@ -193,6 +203,7 @@ namespace Zeitmanagement.ViewModel
                     Date = d.Date,
                     OpenDayCommand = new DelegateCommand(_ => _openDay?.Invoke(d.Date), _ => _openDay != null),
                     SpanText = Fmt(d.SpanMin),
+                    TransferText = TransferTextOf(d),
                     RangeText = $"{FmtClock(d.FirstStartMin)} – {FmtClock(d.LastEndMin)}",
                     StartLabel = FmtClock(d.FirstStartMin),
                     // rechter Rand der Zeitleiste = aufgerundetes Ende (ohne Rundung identisch mit dem realen Ende)
@@ -213,11 +224,25 @@ namespace Zeitmanagement.ViewModel
                         Width = Math.Max(2, X(seg.EndMin) - X(seg.StartMin)),
                         Height = LaneHeight - 2,
                         Brush = seg.IsRounding ? RoundedBrush : BrushOf(seg.Kind),
-                        ToolTip = seg.IsRounding
+                        ToolTip = seg.IsCarried && !seg.IsRounding
+                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} (über 10 h)\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                            : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
                               (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
                               $" – {KindText(seg.Kind)}"
                             : $"{seg.Project}\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                    });
+                }
+                if (d.AddedBreakMin > 0.5)
+                {
+                    vm.Rects.Add(new SapRectVM
+                    {
+                        Left = X(d.AddedBreakStartMin),
+                        Top = 0,
+                        Width = Math.Max(2, X(d.AddedBreakStartMin + d.AddedBreakMin) - X(d.AddedBreakStartMin)),
+                        Height = d.LaneCount * LaneHeight - 2,
+                        Brush = DiscardedBrush,
+                        ToolTip = $"Pause ergänzt: {(int)Math.Round(d.AddedBreakMin)} min\n(nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min)"
                     });
                 }
                 foreach (var sp in d.SurplusSpans)
@@ -237,6 +262,12 @@ namespace Zeitmanagement.ViewModel
                     vm.Projects.Add(row);
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
+                if (d.CarriedInMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen (dort mehr als 10 h gearbeitet)", TextBrush));
+                if (d.CarriedOutMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über 10 h Tagesgrenze: auf den nächsten Tag übertragen", TextBrush));
+                if (d.AddedBreakMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"+{(int)Math.Round(d.AddedBreakMin)} min Pause ergänzt (nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min): Ende entsprechend später", DiscardedBrush));
                 if (d.CoveredByExternalMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredByExternalMin)} intern parallel zu externer Arbeit: entfällt im SAP", CoveredExternalBrush));
                 if (d.SurplusGeneratedMin > 0.5)
@@ -254,6 +285,17 @@ namespace Zeitmanagement.ViewModel
 
                 Days.Add(vm);
             }
+        }
+
+        /// <summary>Kurzer Hinweis unter der Arbeitszeit eines Tages, dessen Zeiten durch die Tagesgrenze angepasst wurden.</summary>
+        private static string TransferTextOf(SapDayResult d)
+        {
+            if (!d.IsAdjusted) return null;
+            var parts = new List<string>();
+            if (d.CarriedInMin > 0.5) parts.Add($"+{Fmt(d.CarriedInMin)} übertragen");
+            if (d.CarriedOutMin > 0.5) parts.Add($"−{Fmt(d.CarriedOutMin)} übertragen");
+            if (d.AddedBreakMin > 0.5) parts.Add($"+{(int)Math.Round(d.AddedBreakMin)} min Pause");
+            return "↷ " + string.Join(", ", parts);
         }
 
         private readonly Dictionary<string, string> _projectToKtr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -475,6 +517,9 @@ namespace Zeitmanagement.ViewModel
         public DateTime Date { get; set; }
         public DelegateCommand OpenDayCommand { get; set; }
         public string SpanText { get; set; }
+        /// <summary>Hinweis auf übertragene Zeit / ergänzte Pause (null = Tag unverändert).</summary>
+        public string TransferText { get; set; }
+        public bool HasTransfer => !string.IsNullOrEmpty(TransferText);
         public string RangeText { get; set; }
         public string StartLabel { get; set; }
         public string EndLabel { get; set; }
