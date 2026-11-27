@@ -68,8 +68,98 @@ namespace Zeitmanagement.ViewModel
         public Brush Text { get; }
     }
 
+    /// <summary>Eine Zeile der Urlaubsliste in den Einstellungen.</summary>
+    internal sealed class VacationRowViewModel
+    {
+        public VacationRowViewModel(VacationPeriod period, Action<VacationPeriod> delete)
+        {
+            Period = period;
+            var days = (period.To.Date - period.From.Date).Days + 1;
+            Text = period.From.Date == period.To.Date
+                ? period.From.ToString("ddd dd.MM.yyyy")
+                : period.From.ToString("dd.MM.yyyy") + " – " + period.To.ToString("dd.MM.yyyy") + "  (" + days + " Tage)";
+            Note = string.IsNullOrWhiteSpace(period.Note) ? null : "  ·  " + period.Note;
+            DeleteCommand = new DelegateCommand(_ => delete(period));
+        }
+
+        public VacationPeriod Period { get; }
+        public string Text { get; }
+        public string Note { get; }
+        public DelegateCommand DeleteCommand { get; }
+    }
+
     internal class SettingsViewModel : BaseViewModel
     {
+        // ---------- Arbeitskalender: Bundesland und Urlaub (werden sofort gespeichert, ohne "Speichern") ----------
+
+        public IReadOnlyList<FederalState> FederalStateOptions => GermanHolidays.States;
+
+        private string _selectedFederalState = string.Empty;
+
+        /// <summary>Kürzel des Bundeslands für die gesetzlichen Feiertage; leer = nur bundesweite.</summary>
+        public string SelectedFederalState
+        {
+            get => _selectedFederalState;
+            set
+            {
+                var code = GermanHolidays.NormalizeState(value);
+                if (!SetProperty(ref _selectedFederalState, code)) return;
+                if (!_loadingCalendar) MainViewModel.DbInstance?.SetFederalState(code);
+            }
+        }
+
+        private bool _loadingCalendar;
+
+        public ObservableCollection<VacationRowViewModel> Vacations { get; } = new ObservableCollection<VacationRowViewModel>();
+
+        private DateTime? _newVacationFrom;
+        public DateTime? NewVacationFrom
+        {
+            get => _newVacationFrom;
+            set { if (SetProperty(ref _newVacationFrom, value)) AddVacationCommand?.RaiseCanExecuteChanged(); }
+        }
+
+        private DateTime? _newVacationTo;
+        public DateTime? NewVacationTo
+        {
+            get => _newVacationTo;
+            set { if (SetProperty(ref _newVacationTo, value)) AddVacationCommand?.RaiseCanExecuteChanged(); }
+        }
+
+        private string _newVacationNote;
+        public string NewVacationNote { get => _newVacationNote; set => SetProperty(ref _newVacationNote, value); }
+
+        public DelegateCommand AddVacationCommand { get; private set; }
+
+        private void LoadCalendar()
+        {
+            var db = MainViewModel.DbInstance;
+            if (db == null) return;
+            _loadingCalendar = true;
+            try { SelectedFederalState = db.GetFederalState(); }
+            finally { _loadingCalendar = false; }
+
+            Vacations.Clear();
+            foreach (var v in db.GetVacations())
+                Vacations.Add(new VacationRowViewModel(v, DeleteVacation));
+        }
+
+        private void AddVacation()
+        {
+            if (!NewVacationFrom.HasValue) return;
+            MainViewModel.DbInstance.AddVacation(NewVacationFrom.Value, NewVacationTo ?? NewVacationFrom.Value, NewVacationNote);
+            NewVacationFrom = null;
+            NewVacationTo = null;
+            NewVacationNote = null;
+            LoadCalendar();
+        }
+
+        private void DeleteVacation(VacationPeriod period)
+        {
+            MainViewModel.DbInstance.DeleteVacation(period.Id);
+            LoadCalendar();
+        }
+
         public IReadOnlyList<ThemeOption> ThemeOptions { get; } =
             ThemeManager.AllThemes.Select(theme => new ThemeOption(theme)).ToList();
 
@@ -285,6 +375,7 @@ namespace Zeitmanagement.ViewModel
         {
             Plugins = new PluginSettingsViewModel(plugins);
             SaveCommand = new DelegateCommand(_ => Save());
+            AddVacationCommand = new DelegateCommand(_ => AddVacation(), _ => NewVacationFrom.HasValue);
             CancelCommand = new DelegateCommand(_ => Refresh());
             CreateBackupCommand = new DelegateCommand(_ => CreateBackup());
             RestoreBackupCommand = new DelegateCommand(param => RestoreAndRestart((param as BackupHelper.BackupFile)?.FullPath));
@@ -316,6 +407,7 @@ namespace Zeitmanagement.ViewModel
             PenguinMinDelayMinutes = Properties.Settings.Default.PenguinMinDelayMinutes;
             PenguinMaxDelayMinutes = Properties.Settings.Default.PenguinMaxDelayMinutes;
             ShowUpdate(UpdateService.LatestUpdate);
+            LoadCalendar();
 
             AvailableBackups.Clear();
             foreach (var backup in BackupHelper.GetAvailableBackups())
