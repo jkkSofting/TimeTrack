@@ -50,6 +50,10 @@ namespace Zeitmanagement.Helpers
         /// teils aufgerundet: der Rechner teilt am realen Ende.
         /// </summary>
         public bool IsRounding { get; set; }
+        /// <summary>Abschnitt wurde von einem früheren Tag übernommen (Tageshöchstgrenze überschritten).</summary>
+        public bool IsCarried { get; set; }
+        /// <summary>Tag, von dem der übernommene Abschnitt stammt (nur bei <see cref="IsCarried"/>).</summary>
+        public DateTime? CarriedFrom { get; set; }
     }
 
     /// <summary>Zeitraum, in dem Überschuss entsteht (mehrere externe Projekte laufen parallel).</summary>
@@ -98,6 +102,22 @@ namespace Zeitmanagement.Helpers
         public double PoolEndMin { get; set; }
         public int LaneCount { get; set; }
         public double SapTotalMin => ExternalMin + InternalBookedMin;
+        /// <summary>Minuten, die von früheren Tagen hierher übertragen wurden (Tagesgrenze überschritten).</summary>
+        public double CarriedInMin { get; set; }
+        /// <summary>Tage, von denen Zeit übernommen wurde.</summary>
+        public List<DateTime> CarriedInFrom { get; } = new List<DateTime>();
+        /// <summary>Minuten über der Tagesgrenze, die auf den nächsten Tag übertragen wurden.</summary>
+        public double CarriedOutMin { get; set; }
+        /// <summary>Pause, die für die SAP-Zeiten ergänzt wurde, weil sie nicht gemacht wurde (0 = keine Ergänzung).</summary>
+        public double AddedBreakMin { get; set; }
+        /// <summary>Beginn der ergänzten Pause (Minuten seit 00:00).</summary>
+        public double AddedBreakStartMin { get; set; }
+        /// <summary>Gesetzlich nötige Pause bei der Arbeitszeit des Tages (nur auf angepassten Tagen gesetzt).</summary>
+        public double RequiredBreakMin { get; set; }
+        /// <summary>Tatsächlich gemachte Pause (Lücken zwischen den Buchungen; nur auf angepassten Tagen gesetzt).</summary>
+        public double TakenBreakMin { get; set; }
+        /// <summary>Beginn und Ende des Tages wurden durch Übertrag oder Pausenergänzung angepasst.</summary>
+        public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5;
         public List<SapSegment> Segments { get; } = new List<SapSegment>();
         public List<SapSurplusSpan> SurplusSpans { get; } = new List<SapSurplusSpan>();
         public List<SapProjectResult> Projects { get; } = new List<SapProjectResult>();
@@ -118,6 +138,8 @@ namespace Zeitmanagement.Helpers
         public double DiscardedMin => Days.Sum(d => d.DiscardedMin);
         /// <summary>Durch Aufrundung hinzugekommene Minuten (bereits in GrossMin enthalten).</summary>
         public double RoundedUpMin => Days.Sum(d => d.RoundedUpMin);
+        /// <summary>Wegen der Tagesgrenze auf einen Folgetag übertragene Minuten.</summary>
+        public double CarriedOutMin => Days.Sum(d => d.CarriedOutMin);
         public double SapTotalMin => ExternalMin + InternalBookedMin;
         /// <summary>Am Monatsende nicht verrechneter Überschuss = tatsächliche Überstunden.</summary>
         public double LeftoverMin { get; set; }
@@ -159,31 +181,242 @@ namespace Zeitmanagement.Helpers
             /// <summary>Reales Ende (Beginn der Aufrundung).</summary>
             public int RealEndMin;
             public int Padding => EndMin - RealEndMin;
+            public bool Carried;
+            public DateTime? CarriedFrom;
+            public Entry Copy() { return (Entry)MemberwiseClone(); }
+        }
+
+        /// <summary>Höchste Arbeitszeit eines Tages in Minuten; alles darüber wird auf den nächsten Tag gerechnet.</summary>
+        public const int MaxDayMinutes = 600;
+
+        /// <summary>Gesetzlich nötige Pause: über 9 h 45 min, über 6 h 30 min, sonst keine.</summary>
+        public static int RequiredBreakMinutes(int workMinutes)
+        {
+            return workMinutes > 540 ? 45 : workMinutes > 360 ? 30 : 0;
+        }
+
+        /// <summary>Ein Tag nach Anwendung der Tagesgrenze: seine Buchungen (inkl. übernommener) und die Anpassungen.</summary>
+        private sealed class DayPlan
+        {
+            public DateTime Date;
+            public List<Entry> Entries = new List<Entry>();
+            public int CarriedInMin;
+            public List<DateTime> CarriedInFrom = new List<DateTime>();
+            public int CarriedOutMin;
+            public int AddedBreakMin;
+            public int AddedBreakStartMin;
+            public int TrailingBreakMin;
+            public int RequiredBreakMin;
+            public int TakenBreakMin;
+        }
+
+        /// <summary>Zusammenhängende belegte Zeitspannen (parallele Buchungen werden verschmolzen).</summary>
+        private static List<int[]> Union(IEnumerable<Entry> entries)
+        {
+            var merged = new List<int[]>();
+            foreach (var e in entries.OrderBy(x => x.StartMin))
+            {
+                if (merged.Count > 0 && e.StartMin <= merged[merged.Count - 1][1])
+                    merged[merged.Count - 1][1] = Math.Max(merged[merged.Count - 1][1], e.EndMin);
+                else
+                    merged.Add(new[] { e.StartMin, e.EndMin });
+            }
+            return merged;
+        }
+
+        private static int Coverage(IEnumerable<Entry> entries) { return Union(entries).Sum(u => u[1] - u[0]); }
+
+        /// <summary>Summe der Lücken zwischen erster und letzter Buchung.</summary>
+        private static int Gaps(IEnumerable<Entry> entries)
+        {
+            var u = Union(entries);
+            int gaps = 0;
+            for (int i = 1; i < u.Count; i++) gaps += u[i][0] - u[i - 1][1];
+            return gaps;
+        }
+
+        /// <summary>Zeitpunkt, bis zu dem genau <paramref name="limit"/> Minuten belegt sind.</summary>
+        private static int CutPoint(IEnumerable<Entry> entries, int limit)
+        {
+            int left = limit;
+            foreach (var u in Union(entries))
+            {
+                if (u[1] - u[0] >= left) return u[0] + left;
+                left -= u[1] - u[0];
+            }
+            return int.MaxValue;
+        }
+
+        /// <summary>Schneidet bei <paramref name="cut"/>: vorderer Teil bleibt, der Rest wird (als übertragen markiert) zurückgegeben.</summary>
+        private static List<Entry> SplitAt(List<Entry> entries, int cut, DateTime date, out List<Entry> remainder)
+        {
+            var kept = new List<Entry>();
+            remainder = new List<Entry>();
+            foreach (var e in entries)
+            {
+                if (e.StartMin >= cut)
+                {
+                    var r = e.Copy(); r.Carried = true; r.CarriedFrom = e.CarriedFrom ?? date;
+                    remainder.Add(r);
+                }
+                else if (e.EndMin > cut)
+                {
+                    var head = e.Copy();
+                    head.EndMin = cut;
+                    head.RealEndMin = Math.Min(e.RealEndMin, cut);
+                    kept.Add(head);
+                    var tail = e.Copy();
+                    tail.StartMin = cut;
+                    tail.RealEndMin = Math.Max(e.RealEndMin, cut);
+                    tail.Carried = true; tail.CarriedFrom = e.CarriedFrom ?? date;
+                    remainder.Add(tail);
+                }
+                else kept.Add(e);
+            }
+            return kept;
+        }
+
+        private static List<Entry> Shift(IEnumerable<Entry> entries, int delta)
+        {
+            return entries.Select(e =>
+            {
+                var c = e.Copy();
+                c.StartMin += delta; c.EndMin += delta; c.RealEndMin += delta;
+                return c;
+            }).ToList();
+        }
+
+        /// <summary>
+        /// Wendet die Tagesgrenze an: Arbeitet man an einem Tag mehr als <see cref="MaxDayMinutes"/>, wird alles danach auf
+        /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
+        /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
+        /// </summary>
+        private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay)
+        {
+            var plans = new List<DayPlan>();
+            if (byDay.Count == 0) return plans;
+
+            var date = byDay.Keys.Min();
+            var lastData = byDay.Keys.Max();
+            var carry = new List<Entry>();
+            int carryDayStart = 0; // Tagesbeginn des Tages, von dem der Übertrag stammt
+
+            while (date <= lastData || carry.Count > 0)
+            {
+                if (lastAllowedDay.HasValue && date > lastAllowedDay.Value) break;
+
+                List<Entry> own;
+                if (!byDay.TryGetValue(date, out own)) own = new List<Entry>();
+                var cin = carry;
+                carry = new List<Entry>();
+
+                if (own.Count == 0 && cin.Count == 0) { date = date.AddDays(1); continue; }
+
+                var plan = new DayPlan { Date = date };
+                plans.Add(plan);
+                int n0 = Coverage(own);
+
+                if (cin.Count == 0 && n0 <= MaxDayMinutes)
+                {
+                    plan.Entries = own;
+                    date = date.AddDays(1);
+                    continue;
+                }
+
+                List<Entry> remainder;
+                if (n0 > MaxDayMinutes)
+                {
+                    // Der Tag ist allein schon zu lang: Rest samt bereits übernommener Zeit wandert weiter
+                    plan.Entries = SplitAt(own, CutPoint(own, MaxDayMinutes), date, out remainder);
+                    plan.TakenBreakMin = Gaps(plan.Entries);
+                    plan.RequiredBreakMin = RequiredBreakMinutes(MaxDayMinutes);
+                    plan.AddedBreakMin = Math.Max(0, plan.RequiredBreakMin - plan.TakenBreakMin);
+                    plan.TrailingBreakMin = plan.AddedBreakMin;
+                    plan.AddedBreakStartMin = plan.Entries.Max(x => x.EndMin);
+                    plan.CarriedOutMin = Coverage(remainder);
+                    if (cin.Count > 0)
+                    {
+                        int anchor = remainder.Max(x => x.EndMin);
+                        remainder.AddRange(Shift(cin, anchor - cin.Min(x => x.StartMin)));
+                    }
+                    carry = remainder;
+                }
+                else
+                {
+                    int c = Coverage(cin);
+                    int netFinal = Math.Min(MaxDayMinutes, n0 + c);
+                    plan.TakenBreakMin = Gaps(own);
+                    plan.RequiredBreakMin = RequiredBreakMinutes(netFinal);
+                    int b = own.Count == 0 ? 0 : Math.Max(0, plan.RequiredBreakMin - plan.TakenBreakMin);
+                    int lastEnd = own.Count > 0 ? own.Max(x => x.EndMin) : carryDayStart;
+                    plan.AddedBreakMin = b;
+                    plan.AddedBreakStartMin = lastEnd;
+                    var all = new List<Entry>(own);
+                    all.AddRange(Shift(cin, lastEnd + b - cin.Min(x => x.StartMin)));
+                    if (n0 + c > MaxDayMinutes)
+                    {
+                        plan.Entries = SplitAt(all, CutPoint(all, MaxDayMinutes), date, out remainder);
+                        plan.CarriedOutMin = Coverage(remainder);
+                        carry = remainder;
+                    }
+                    else plan.Entries = all;
+                    plan.CarriedInMin = Coverage(plan.Entries.Where(e => e.Carried));
+                    foreach (var f in plan.Entries.Where(e => e.Carried && e.CarriedFrom.HasValue).Select(e => e.CarriedFrom.Value).Distinct().OrderBy(x => x))
+                        plan.CarriedInFrom.Add(f);
+                }
+
+                if (carry.Count > 0) carryDayStart = plan.Entries.Min(x => x.StartMin);
+                date = date.AddDays(1);
+            }
+            return plans;
         }
 
         public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs)
+        {
+            return Calculate(inputs, null);
+        }
+
+        /// <param name="month">
+        /// Wenn gesetzt, werden nur Tage dieses Kalendermonats berechnet; Buchungen davor (z. B. die letzten Tage des
+        /// Vormonats) dienen nur dazu, übertragene Zeit korrekt einzurechnen. Zeit, die über das Monatsende hinaus
+        /// übertragen würde, wird am letzten Tag als übertragen ausgewiesen, aber nicht mehr verrechnet.
+        /// </param>
+        public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month)
         {
             var result = new SapMonthResult();
             var monthProjects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
             double pool = 0;
 
-            var days = inputs
+            var byDay = inputs
                 .Where(x => x != null && x.EndMin > x.StartMin)
                 .Select(x => new { x.Date, Entry = ToEntry(x) })
                 .GroupBy(x => x.Date.Date)
-                .OrderBy(g => g.Key);
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Entry).OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList());
 
-            foreach (var group in days)
+            DateTime? monthStart = month.HasValue ? new DateTime(month.Value.Year, month.Value.Month, 1) : (DateTime?)null;
+            DateTime? monthEnd = monthStart.HasValue ? monthStart.Value.AddMonths(1).AddDays(-1) : (DateTime?)null;
+            var plans = PlanDays(byDay, monthEnd);
+
+            foreach (var plan in plans)
             {
-                var entries = group.Select(x => x.Entry).OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
+                if (monthStart.HasValue && plan.Date < monthStart.Value) continue;
+
+                var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
                 var day = new SapDayResult
                 {
-                    Date = group.Key,
+                    Date = plan.Date,
                     FirstStartMin = entries.Min(x => x.StartMin),
-                    LastEndMin = entries.Max(x => x.RealEndMin),
-                    DisplayEndMin = entries.Max(x => x.EndMin),
-                    PoolStartMin = pool
+                    LastEndMin = entries.Max(x => x.RealEndMin) + plan.TrailingBreakMin,
+                    DisplayEndMin = entries.Max(x => x.EndMin) + plan.TrailingBreakMin,
+                    PoolStartMin = pool,
+                    CarriedInMin = plan.CarriedInMin,
+                    CarriedOutMin = plan.CarriedOutMin,
+                    AddedBreakMin = plan.AddedBreakMin,
+                    AddedBreakStartMin = plan.AddedBreakStartMin,
+                    RequiredBreakMin = plan.RequiredBreakMin,
+                    TakenBreakMin = plan.TakenBreakMin
                 };
+                day.CarriedInFrom.AddRange(plan.CarriedInFrom);
 
                 // Spuren (Lanes) für die Darstellung parallel laufender Buchungen
                 var laneOf = new int[entries.Count];
@@ -341,6 +574,18 @@ namespace Zeitmanagement.Helpers
         /// hintere Teil als Aufrundung (<see cref="SapSegment.IsRounding"/>) gekennzeichnet.
         /// </summary>
         private static void AddSegment(SapDayResult day, Entry e, int lane, double start, double end, SapSegmentKind kind)
+        {
+            int before = day.Segments.Count;
+            AddSegmentCore(day, e, lane, start, end, kind);
+            if (e.Carried)
+                for (int i = before; i < day.Segments.Count; i++)
+                {
+                    day.Segments[i].IsCarried = true;
+                    day.Segments[i].CarriedFrom = e.CarriedFrom;
+                }
+        }
+
+        private static void AddSegmentCore(SapDayResult day, Entry e, int lane, double start, double end, SapSegmentKind kind)
         {
             if (e.Padding > 0 && end > e.RealEndMin + Eps)
             {
