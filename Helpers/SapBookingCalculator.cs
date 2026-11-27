@@ -276,6 +276,16 @@ namespace Zeitmanagement.Helpers
             return kept;
         }
 
+        /// <summary>Hängt <paramref name="more"/> hinter <paramref name="first"/> an (zeitlich verschoben, Aufbau bleibt erhalten).</summary>
+        private static List<Entry> Append(List<Entry> first, List<Entry> more)
+        {
+            if (first.Count == 0) return more;
+            if (more.Count == 0) return first;
+            var result = new List<Entry>(first);
+            result.AddRange(Shift(more, first.Max(x => x.EndMin) - more.Min(x => x.StartMin)));
+            return result;
+        }
+
         private static List<Entry> Shift(IEnumerable<Entry> entries, int delta)
         {
             return entries.Select(e =>
@@ -301,9 +311,19 @@ namespace Zeitmanagement.Helpers
             var carry = new List<Entry>();
             int carryDayStart = 0; // Tagesbeginn des Tages, von dem der Übertrag stammt
 
-            while (date <= lastData || carry.Count > 0)
+            var held = new List<Entry>(); // Übertrag, der über ein Wochenende wartet
+            while (date <= lastData || carry.Count > 0 || held.Count > 0)
             {
                 if (lastAllowedDay.HasValue && date > lastAllowedDay.Value) break;
+
+                // Auf Samstag und Sonntag wird nichts übertragen: der Übertrag wartet bis zum nächsten Werktag.
+                if (carry.Count > 0 || held.Count > 0)
+                {
+                    bool weekend = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday;
+                    var combined = Append(held, carry);
+                    if (weekend) { held = combined; carry = new List<Entry>(); }
+                    else { carry = combined; held = new List<Entry>(); }
+                }
 
                 List<Entry> own;
                 if (!byDay.TryGetValue(date, out own)) own = new List<Entry>();

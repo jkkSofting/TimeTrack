@@ -112,6 +112,41 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
+        public void Excess_from_friday_goes_to_monday_not_the_weekend()
+        {
+            var fri = Mon.AddDays(4);
+            var r = SapBookingCalculator.Calculate(new[] { In(fri, 8, 0, 19, 0) });
+            Assert.Equal(2, r.Days.Count);
+            Assert.Equal(fri, r.Days[0].Date);
+            Assert.Equal(Mon.AddDays(7), r.Days[1].Date);
+            Assert.Equal(DayOfWeek.Monday, r.Days[1].Date.DayOfWeek);
+            Assert.Equal(60, r.Days[1].CarriedInMin);
+        }
+
+        [Fact]
+        public void Overflow_on_a_weekend_day_goes_to_monday_and_nothing_lands_on_sunday()
+        {
+            var sat = Mon.AddDays(5);
+            var r = SapBookingCalculator.Calculate(new[] { In(sat, 8, 0, 19, 0) });
+            Assert.Equal(new[] { sat, Mon.AddDays(7) }, r.Days.Select(d => d.Date).ToArray());
+        }
+
+        [Fact]
+        public void Carry_waiting_over_the_weekend_is_merged_with_weekend_work_overflow()
+        {
+            var fri = Mon.AddDays(4);
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(fri, 8, 0, 19, 0),               // 1 h Übertrag
+                In(fri.AddDays(1), 8, 0, 20, 0)     // Samstag: 2 h Überhang
+            });
+            Assert.Equal(new[] { fri, fri.AddDays(1), fri.AddDays(3) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(DayOfWeek.Monday, r.Days[2].Date.DayOfWeek);
+            Assert.Equal(180, r.Days[2].ExternalMin);
+            Assert.Equal(180, r.Days[2].CarriedInMin);
+        }
+
+        [Fact]
         public void Excess_cascades_over_several_days()
         {
             // 22 h an einem Tag: 10 h bleiben, 10 h am Folgetag, 2 h am übernächsten
@@ -135,10 +170,10 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Month_scope_uses_previous_month_carry_but_does_not_report_it()
         {
-            var lastOfOct = new DateTime(2026, 10, 31);
+            var lastOfOct = new DateTime(2026, 10, 30); // Freitag: Übertrag landet am Montag, 2.11.
             var r = SapBookingCalculator.Calculate(new[] { In(lastOfOct, 8, 0, 19, 0) }, new DateTime(2026, 11, 1));
             var d = r.Days.Single();
-            Assert.Equal(new DateTime(2026, 11, 1), d.Date);
+            Assert.Equal(new DateTime(2026, 11, 2), d.Date);
             Assert.Equal(60, d.CarriedInMin);
         }
 
