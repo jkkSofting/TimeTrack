@@ -53,7 +53,7 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
-            new ChangelogRelease("2026.49.0", new DateTime(2026, 11, 27), "Tagesgrenze in der SAP-Verrechnung",
+            new ChangelogRelease("2026.49.0", new DateTime(2026, 11, 30), "Tagesgrenze in der SAP-Verrechnung",
                 Neu("Die SAP-Verrechnung kennt jetzt die Tagesgrenze von 10 Stunden: Arbeitest du an einem Tag länger (parallele Buchungen zählen einmal), wird die Zeit danach auf den nächsten Arbeitstag gerechnet, nie auf Samstag, Sonntag, einen Feiertag oder einen Urlaubstag, und dort hinter deine eigenen Buchungen gesetzt. Reicht auch dieser Tag nicht, geht der Rest weiter. Das gilt auch über den Monatswechsel hinweg."),
                 Neu("Übertragene Stunden sind sichtbar: Die Tageskarte zeigt „↷ +1:00 h übertragen“ oder „↷ −1:00 h übertragen“, Erklärzeilen nennen die beteiligten Tage, übernommene Abschnitte erklären sich im Tooltip, und eine Kennzahl „Übertragen“ summiert den Monat."),
                 Neu("Beginn und Ende der betroffenen Tage werden angepasst, samt Pause: Wurde die gesetzliche Pause (über 6 Stunden 30 Minuten, über 9 Stunden 45 Minuten) nicht oder nicht ganz gemacht, ergänzt die SAP-Verrechnung sie und verschiebt das Ende entsprechend. Die ergänzte Pause erscheint grau in der Zeitleiste."),
