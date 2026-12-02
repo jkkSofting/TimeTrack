@@ -152,7 +152,11 @@ namespace Zeitmanagement.ViewModel
         {
             bool monthOpen = DateTime.Today <= lastDayOfMonth;
             Kpis.Clear();
-            Kpis.Add(new SapKpiVM("Arbeitszeit", Fmt(r.SpanMin), "erste bis letzte Buchung, je Tag", TextBrush));
+            Kpis.Add(new SapKpiVM("Arbeitszeit", Fmt(r.OwnSpanMin), "gebucht: erste bis letzte Buchung, je Tag", TextBrush));
+            if (Math.Abs(r.SpanMin - r.OwnSpanMin) > 0.5)
+                Kpis.Add(new SapKpiVM("Arbeitszeit im SAP", Fmt(r.SpanMin), "inkl. übertragener Zeit und ergänzter Pause", TextBrush));
+            if (r.RoundingCarriedOutMin > 0.5)
+                Kpis.Add(new SapKpiVM("Aufrundung übertragen", Fmt(r.RoundingCarriedOutMin), "passte nicht in die Anwesenheit: auf den nächsten Arbeitstag gelegt", RoundedBrush));
             if (r.RoundedUpMin > 0.5)
                 Kpis.Add(new SapKpiVM("Aufgerundet", Fmt(r.RoundedUpMin), "durch die Rundung der Projekte dazugekommen", RoundedBrush));
             if (r.CarriedOutMin > 0.5)
@@ -181,6 +185,8 @@ namespace Zeitmanagement.ViewModel
 
             if (r.CarriedOutMin > 0.5)
                 StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Tag übertragen; die Tageskarten zeigen die angepassten Zeiten.";
+            if (r.RoundingCarriedOutMin > 0.5)
+                StatusNote += $" {Fmt(r.RoundingCarriedOutMin)} aufgerundete Zeit passten nicht in die Anwesenheit und wurden auf den jeweils nächsten Arbeitstag gelegt.";
             if (r.RoundedUpMin > 0.5)
                 StatusNote += " Die SAP-Werte enthalten aufgerundete Zeit (Rundung pro Projekt).";
         }
@@ -202,9 +208,10 @@ namespace Zeitmanagement.ViewModel
                     DateLabel = d.Date.ToString("ddd dd.MM", CultureInfo.CurrentCulture),
                     Date = d.Date,
                     OpenDayCommand = new DelegateCommand(_ => _openDay?.Invoke(d.Date), _ => _openDay != null),
-                    SpanText = Fmt(d.SpanMin),
+                    SpanText = d.HasOwnBookings ? Fmt(d.OwnSpanMin) : "keine eigenen Buchungen",
                     TransferText = TransferTextOf(d),
-                    RangeText = $"{FmtClock(d.FirstStartMin)} – {FmtClock(d.LastEndMin)}",
+                    RangeText = d.HasOwnBookings ? $"{FmtClock(d.OwnStartMin)} – {FmtClock(d.OwnEndMin)}" : null,
+                    SapText = d.IsAdjusted ? $"{FmtClock(d.FirstStartMin)} – {FmtClock(d.LastEndMin)} · {Fmt(d.SpanMin)}" : null,
                     StartLabel = FmtClock(d.FirstStartMin),
                     // rechter Rand der Zeitleiste = aufgerundetes Ende (ohne Rundung identisch mit dem realen Ende)
                     EndLabel = FmtClock(d.DisplayEndMin),
@@ -225,7 +232,10 @@ namespace Zeitmanagement.ViewModel
                         Height = LaneHeight - 2,
                         Brush = seg.IsRounding ? RoundedBrush : BrushOf(seg.Kind),
                         ToolTip = seg.IsCarried && !seg.IsRounding
-                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} (über 10 h)\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                            ? $"{seg.Project}\n" + (seg.CarriedIsRounding
+                                ? $"übertragene Aufrundung von {seg.CarriedFrom:ddd dd.MM.}"
+                                : $"übertragen von {seg.CarriedFrom:ddd dd.MM.} (über 10 h)") +
+                              $"\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
                               (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
@@ -262,8 +272,14 @@ namespace Zeitmanagement.ViewModel
                     vm.Projects.Add(row);
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
-                if (d.CarriedInMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen (dort mehr als 10 h gearbeitet)", TextBrush));
+                double limitCarriedIn = Math.Max(0, d.CarriedInMin - d.RoundingCarriedInMin);
+                string fromDays = string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)));
+                if (d.RoundingCarriedInMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.RoundingCarriedInMin)} Aufrundung von {fromDays} übertragen (passte dort nicht in die Anwesenheit)", RoundedBrush));
+                if (d.RoundingCarriedOutMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.RoundingCarriedOutMin)} Aufrundung passt nicht in die Anwesenheit: auf den nächsten Arbeitstag übertragen", RoundedBrush));
+                if (limitCarriedIn > 0.5)
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(limitCarriedIn)} von {fromDays} übertragen (dort mehr als 10 h gearbeitet)", TextBrush));
                 if (d.CarriedOutMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über 10 h Tagesgrenze: auf den nächsten Tag übertragen", TextBrush));
                 if (d.AddedBreakMin > 0.5)
@@ -292,8 +308,15 @@ namespace Zeitmanagement.ViewModel
         {
             if (!d.IsAdjusted) return null;
             var parts = new List<string>();
-            if (d.CarriedInMin > 0.5) parts.Add($"+{Fmt(d.CarriedInMin)} übertragen");
+            double limitIn = Math.Max(0, d.CarriedInMin - d.RoundingCarriedInMin);
+            if (limitIn > 0.5) parts.Add($"+{Fmt(limitIn)} übertragen");
+            if (d.RoundingCarriedInMin > 0.5)
+            {
+                string from = string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)));
+                parts.Add($"+{Fmt(d.RoundingCarriedInMin)} Aufrundung von {from} übertragen");
+            }
             if (d.CarriedOutMin > 0.5) parts.Add($"−{Fmt(d.CarriedOutMin)} übertragen");
+            if (d.RoundingCarriedOutMin > 0.5) parts.Add($"−{Fmt(d.RoundingCarriedOutMin)} Aufrundung auf den nächsten Arbeitstag übertragen");
             if (d.AddedBreakMin > 0.5) parts.Add($"+{(int)Math.Round(d.AddedBreakMin)} min Pause");
             return "↷ " + string.Join(", ", parts);
         }
@@ -521,6 +544,10 @@ namespace Zeitmanagement.ViewModel
         public string TransferText { get; set; }
         public bool HasTransfer => !string.IsNullOrEmpty(TransferText);
         public string RangeText { get; set; }
+        public bool HasRange => !string.IsNullOrEmpty(RangeText);
+        /// <summary>Neue Zeiten im SAP (inkl. übertragener Zeit und Pause); null = Tag unverändert.</summary>
+        public string SapText { get; set; }
+        public bool HasSapText => !string.IsNullOrEmpty(SapText);
         public string StartLabel { get; set; }
         public string EndLabel { get; set; }
         public double TimelineHeight { get; set; }

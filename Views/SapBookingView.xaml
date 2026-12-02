@@ -323,9 +323,21 @@
                                         <TextBlock
                                             Margin="0,6,0,0"
                                             Style="{StaticResource Muted}"
-                                            Text="Arbeitszeit" />
-                                        <TextBlock Style="{StaticResource Text.Body}" Text="{Binding SpanText}" />
-                                        <TextBlock Style="{StaticResource Muted}" Text="{Binding RangeText}" />
+                                            Text="Gebucht" />
+                                        <TextBlock Style="{StaticResource Text.Body}" Text="{Binding SpanText}" TextWrapping="Wrap" />
+                                        <TextBlock Style="{StaticResource Muted}" Text="{Binding RangeText}" Visibility="{Binding HasRange, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock
+                                            Margin="0,6,0,0"
+                                            Style="{StaticResource Muted}"
+                                            Text="→ Im SAP"
+                                            Visibility="{Binding HasSapText, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Foreground="{DynamicResource Theme.Accent}"
+                                            Text="{Binding SapText}"
+                                            TextWrapping="Wrap"
+                                            ToolTip="Neue Zeiten im SAP, inkl. übertragener Zeit und ergänzter Pause."
+                                            Visibility="{Binding HasSapText, Converter={StaticResource BoolToVis}}" />
                                         <TextBlock
                                             Margin="0,2,0,0"
                                             FontSize="11"
