@@ -33,6 +33,39 @@ namespace Zeitmanagement.Tests
             return SapBookingCalculator.Calculate(inputs).Days.Single();
         }
 
+        // Seit der Regel "nicht mehr buchen als anwesend": Aufrundung, die hinter die reale Arbeitszeit ragt und im SAP
+        // gebucht werden müsste, wird auf den nächsten Arbeitstag gelegt (siehe SapRoundingCarryTests). Die Tests hier
+        // prüfen die Rundung selbst und bauen die Szenarien deshalb so, dass die Aufrundung am Tag bleibt:
+        // - Cover: reale interne Buchung eines anderen Projekts unter der Aufrundung (extern gebuchte Aufrundung läuft in reale Zeit),
+        // - Surplus: Überschuss vom Freitag davor deckt interne Aufrundung (entfällt im SAP, bleibt am Tag).
+        private static SapBookingInput Cover(int startMin, int endMin)
+        {
+            return In("Cover", false, startMin, endMin, 0);
+        }
+
+        /// <summary>Überschuss-Speicher: zwei parallele externe Buchungen am Freitag vor <see cref="Day"/>.</summary>
+        private static List<SapBookingInput> Surplus(int minutes)
+        {
+            var friday = Day.AddDays(-3);
+            return new List<SapBookingInput>
+            {
+                In("SurplusA", true, M(9, 0), M(9, 0) + minutes, 0, friday),
+                In("SurplusB", true, M(9, 0), M(9, 0) + minutes, 0, friday)
+            };
+        }
+
+        private static SapDayResult DayWithSurplus(int surplusMinutes, params SapBookingInput[] inputs)
+        {
+            var all = Surplus(surplusMinutes);
+            all.AddRange(inputs);
+            return SapBookingCalculator.Calculate(all).Days.Single(d => d.Date == Day);
+        }
+
+        private static SapProjectResult Proj(SapDayResult day, string project)
+        {
+            return day.Projects.Single(p => p.Project == project);
+        }
+
         // ---------- Optionen ----------
 
         [Theory]
@@ -122,21 +155,23 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Two_minutes_at_15_count_as_15()
         {
-            var day = OneDay(In("A", true, M(9, 0), M(9, 2), 15));
+            // Cover: reale Zeit unter der Aufrundung, damit sie am Tag bleibt (extern gebucht, Cover entfällt)
+            var day = OneDay(In("A", true, M(9, 0), M(9, 2), 15), Cover(M(9, 0), M(9, 15)));
 
-            Assert.Equal(15, day.GrossMin);
+            Assert.Equal(15, Proj(day, "A").GrossMin);
             Assert.Equal(15, day.ExternalMin);
             Assert.Equal(15, day.SapTotalMin);
             Assert.Equal(13, day.RoundedUpMin);
-            Assert.Equal(15, day.Projects.Single().BookedMin);
+            Assert.Equal(15, Proj(day, "A").BookedMin);
+            Assert.Equal(0, day.RoundingCarriedOutMin);
         }
 
         [Fact]
         public void Seventeen_minutes_at_15_count_as_30()
         {
-            var day = OneDay(In("A", true, M(9, 0), M(9, 17), 15));
+            var day = OneDay(In("A", true, M(9, 0), M(9, 17), 15), Cover(M(9, 0), M(9, 30)));
 
-            Assert.Equal(30, day.GrossMin);
+            Assert.Equal(30, Proj(day, "A").GrossMin);
             Assert.Equal(13, day.RoundedUpMin);
         }
 
@@ -160,20 +195,21 @@ namespace Zeitmanagement.Tests
         [InlineData(60, 1, 60)]
         public void Other_units(int unit, int length, int expectedCounted)
         {
-            var day = OneDay(In("A", true, M(9, 0), M(9, 0) + length, unit));
+            var day = OneDay(In("A", true, M(9, 0), M(9, 0) + length, unit), Cover(M(9, 0), M(9, 0) + expectedCounted));
 
-            Assert.Equal(expectedCounted, day.GrossMin);
+            Assert.Equal(expectedCounted, Proj(day, "A").GrossMin);
             Assert.Equal(expectedCounted - length, day.RoundedUpMin);
         }
 
         [Fact]
         public void Padding_is_appended_at_the_end_and_flagged_as_rounding_segment()
         {
-            var day = OneDay(In("A", true, M(9, 0), M(9, 2), 15));
+            var day = OneDay(In("A", true, M(9, 0), M(9, 2), 15), Cover(M(9, 0), M(9, 15)));
 
-            Assert.Equal(2, day.Segments.Count);
-            var real = day.Segments.Single(s => !s.IsRounding);
-            var pad = day.Segments.Single(s => s.IsRounding);
+            var segs = day.Segments.Where(s => s.Project == "A").ToList();
+            Assert.Equal(2, segs.Count);
+            var real = segs.Single(s => !s.IsRounding);
+            var pad = segs.Single(s => s.IsRounding);
 
             Assert.Equal(M(9, 0), real.StartMin);
             Assert.Equal(M(9, 2), real.EndMin);
@@ -187,18 +223,20 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Segments_cover_booking_exactly_without_double_counting()
         {
-            var day = OneDay(In("A", true, M(9, 0), M(9, 17), 15));
+            var day = OneDay(In("A", true, M(9, 0), M(9, 17), 15), Cover(M(9, 0), M(9, 30)));
+            var segs = day.Segments.Where(s => s.Project == "A").ToList();
 
-            Assert.Equal(day.GrossMin, day.Segments.Sum(s => s.EndMin - s.StartMin));
-            Assert.Equal(day.RoundedUpMin, day.Segments.Where(s => s.IsRounding).Sum(s => s.EndMin - s.StartMin));
+            Assert.Equal(Proj(day, "A").GrossMin, segs.Sum(s => s.EndMin - s.StartMin));
+            Assert.Equal(day.RoundedUpMin, segs.Where(s => s.IsRounding).Sum(s => s.EndMin - s.StartMin));
         }
 
         [Fact]
         public void Working_time_span_stays_real_and_display_end_includes_padding()
         {
-            var day = OneDay(
-                In("A", true, M(9, 0), M(10, 0), 0),
-                In("A", true, M(10, 0), M(10, 2), 15));
+            // Interne Zeit; die Aufrundung wird vom Überschuss gedeckt (entfällt im SAP) und bleibt deshalb am Tag
+            var day = DayWithSurplus(90,
+                In("A", false, M(9, 0), M(10, 0), 0),
+                In("A", false, M(10, 0), M(10, 2), 15));
 
             Assert.Equal(M(9, 0), day.FirstStartMin);
             Assert.Equal(M(10, 2), day.LastEndMin);
@@ -250,30 +288,33 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Padding_that_ends_in_a_covered_part_is_split_at_the_real_end()
         {
-            // intern 09:00-09:10 @15 (auf 09:15), extern 09:12-09:30: die Aufrundung liegt teils unter externer Zeit
+            // intern 09:00-09:10 @15 (auf 09:15), extern 09:10-09:30: die Aufrundung liegt komplett unter externer Zeit
+            // (eine Lücke vor der externen Buchung würde sonst auf den Folgetag wandern, siehe SapRoundingCarryTests)
             var day = OneDay(
                 In("Int", false, M(9, 0), M(9, 10), 15),
-                In("Ext", true, M(9, 12), M(9, 30), 0));
+                In("Ext", true, M(9, 10), M(9, 30), 0));
 
             var intSegs = day.Segments.Where(s => s.Project == "Int").OrderBy(s => s.StartMin).ToList();
             Assert.Equal(15, intSegs.Sum(s => s.EndMin - s.StartMin));
             Assert.Equal(5, intSegs.Where(s => s.IsRounding).Sum(s => s.EndMin - s.StartMin));
             Assert.All(intSegs.Where(s => s.IsRounding), s => Assert.True(s.StartMin >= M(9, 10)));
             Assert.All(intSegs.Where(s => !s.IsRounding), s => Assert.True(s.EndMin <= M(9, 10)));
-            Assert.Equal(3, day.CoveredByExternalMin);
-            Assert.Equal(12, day.InternalBookedMin);
+            Assert.Equal(5, day.CoveredByExternalMin);
+            Assert.Equal(10, day.InternalBookedMin);
+            Assert.All(intSegs.Where(s => s.IsRounding), s => Assert.Equal(SapSegmentKind.InternalCoveredByExternal, s.Kind));
         }
 
         [Fact]
         public void Padded_bookings_do_not_share_a_lane_when_they_overlap_after_padding()
         {
-            var plain = OneDay(
-                In("A", true, M(9, 0), M(9, 2), 0),
+            // A ist intern, seine Aufrundung wird vom Überschuss/durch B gedeckt und bleibt am Tag
+            var plain = DayWithSurplus(30,
+                In("A", false, M(9, 0), M(9, 2), 0),
                 In("B", true, M(9, 10), M(9, 20), 0));
             Assert.Equal(1, plain.LaneCount);
 
-            var rounded = OneDay(
-                In("A", true, M(9, 0), M(9, 2), 15),
+            var rounded = DayWithSurplus(30,
+                In("A", false, M(9, 0), M(9, 2), 15),
                 In("B", true, M(9, 10), M(9, 20), 0));
             Assert.Equal(2, rounded.LaneCount);
             var laneA = rounded.Segments.First(s => s.Project == "A").Lane;
@@ -285,11 +326,14 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Rounded_up_minutes_sum_per_project_day_and_month()
         {
+            // Z (extern, 08:00-12:00 ohne Rundung) liegt unter allen Aufrundungen, damit sie am Tag bleiben
             var result = SapBookingCalculator.Calculate(new[]
             {
+                In("Z", true, M(8, 0), M(12, 0), 0),
                 In("A", true, M(9, 0), M(9, 2), 15),                          // +13
                 In("A", true, M(10, 0), M(10, 17), 15),                       // +13
                 In("B", false, M(11, 0), M(11, 1), 60),                       // +59
+                In("Z", true, M(8, 0), M(12, 0), 0, Day.AddDays(1)),
                 In("A", true, M(9, 0), M(9, 6), 5, Day.AddDays(1))            // +4
             });
 
@@ -305,21 +349,25 @@ namespace Zeitmanagement.Tests
             Assert.Equal(26, result.Days[0].Projects.Single(p => p.Project == "A").RoundedUpMin);
 
             // Rundung ist in der Bruttozeit enthalten
-            Assert.Equal(15 + 30 + 60 + 10, result.GrossMin);
+            Assert.Equal(15 + 30 + 60 + 10 + 2 * 240, result.GrossMin);
             Assert.Equal(result.Days.Sum(d => d.SpanMin), result.SpanMin);
+            Assert.Equal(0, result.RoundingCarriedOutMin);
         }
 
         [Fact]
         public void Month_result_span_stays_real_even_with_rounding()
         {
-            var result = SapBookingCalculator.Calculate(new[]
-            {
-                In("A", true, M(9, 0), M(9, 2), 15),
-                In("A", true, M(9, 0), M(9, 2), 15, Day.AddDays(1))
-            });
+            // interne Zeit, Aufrundung vom Überschuss (Freitag davor) gedeckt
+            var inputs = Surplus(60);
+            inputs.Add(In("A", false, M(9, 0), M(9, 2), 15));
+            inputs.Add(In("A", false, M(9, 0), M(9, 2), 15, Day.AddDays(1)));
+            var result = SapBookingCalculator.Calculate(inputs);
 
-            Assert.Equal(4, result.SpanMin);
+            var days = result.Days.Where(d => d.Date >= Day).ToList();
+            Assert.Equal(2, days.Count);
+            Assert.Equal(4, days.Sum(d => d.SpanMin));
             Assert.Equal(26, result.RoundedUpMin);
+            Assert.Equal(0, result.RoundingCarriedOutMin);
         }
 
         // ---------- Optionen: globale Standardrundung ----------
