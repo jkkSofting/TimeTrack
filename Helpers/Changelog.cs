@@ -53,6 +53,13 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
+            new ChangelogRelease("2026.49.1", new DateTime(2026, 12, 2), "Rundung passt in die Anwesenheit",
+                Neu("Aufgerundete Zeit wird im SAP nicht mehr über deine Anwesenheit hinaus gebucht. Passt die Aufrundung nicht mehr in den Tag, wird sie abgeschnitten und auf den nächsten Arbeitstag gelegt, nie auf Wochenende, Feiertag oder Urlaub. Ist auch dieser Tag mit 10 Stunden voll, wandert der Rest weiter."),
+                Neu("Aufrundung, die durch externe Zeit oder den Überschuss-Speicher gedeckt ist, bleibt an ihrem Tag, weil sie im SAP nicht gebucht werden muss."),
+                Neu("Die Tageskarten zeigen jetzt zuerst deine tatsächlich gebuchte Zeit („Gebucht“). Wurde an dem Tag Zeit dazugerechnet, etwa übertragene Stunden, übertragene Aufrundung oder eine ergänzte Pause, steht darunter hervorgehoben die neue Zeit „Im SAP“. Tage, an denen nur übertragene Zeit liegt, sagen „keine eigenen Buchungen“."),
+                Neu("Neue Kennzahlen in der SAP-Verrechnung: „Arbeitszeit im SAP“ (inklusive übertragener Zeit und ergänzter Pause) und „Aufrundung übertragen“. Die Kennzahl „Arbeitszeit“ zeigt jetzt die tatsächlich gebuchte Zeit."),
+                Verbessert("Erklärzeilen und Tooltips unterscheiden zwischen Zeit über der 10-Stunden-Grenze und übertragener Aufrundung und nennen den Tag, von dem sie stammt.")),
+
             new ChangelogRelease("2026.49.0", new DateTime(2026, 11, 30), "Tagesgrenze in der SAP-Verrechnung",
                 Neu("Die SAP-Verrechnung kennt jetzt die Tagesgrenze von 10 Stunden: Arbeitest du an einem Tag länger (parallele Buchungen zählen einmal), wird die Zeit danach auf den nächsten Arbeitstag gerechnet, nie auf Samstag, Sonntag, einen Feiertag oder einen Urlaubstag, und dort hinter deine eigenen Buchungen gesetzt. Reicht auch dieser Tag nicht, geht der Rest weiter. Das gilt auch über den Monatswechsel hinweg."),
                 Neu("Übertragene Stunden sind sichtbar: Die Tageskarte zeigt „↷ +1:00 h übertragen“ oder „↷ −1:00 h übertragen“, Erklärzeilen nennen die beteiligten Tage, übernommene Abschnitte erklären sich im Tooltip, und eine Kennzahl „Übertragen“ summiert den Monat."),
