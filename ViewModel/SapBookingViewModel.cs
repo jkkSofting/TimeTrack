@@ -27,7 +27,7 @@ namespace Zeitmanagement.ViewModel
         /// So viele Tage vor dem Monat werden mitgelesen, damit Zeit, die über die Tagesgrenze von 10 Stunden
         /// hinaus aus dem Vormonat übertragen wird, auch am Monatsanfang richtig ankommt.
         /// </summary>
-        private const int CarryLookbackDays = 7;
+        internal const int CarryLookbackDays = 7;
 
         // Farben aus der Kategoriepalette des aktuellen Themes; die Legende der View nutzt
         // dieselben Schlüssel (Theme.Data0..4, Theme.DataNeutral).

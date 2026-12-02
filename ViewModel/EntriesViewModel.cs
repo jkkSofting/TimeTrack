@@ -308,6 +308,7 @@ namespace Zeitmanagement.ViewModel
             HasOverlaps = overlaps > 0;
 
             UpdateWorkDay(intervals.Count > 0 ? intervals[0].Start : (TimeSpan?)null, coveredUntil, totalBreak);
+            _sapDay = intervals.Count > 0 ? ComputeSapDay(db, date) : null;
             BuildGraph();
 
             // Defaults im Add-Panel
@@ -607,6 +608,7 @@ namespace Zeitmanagement.ViewModel
 
         private static Brush GraphBreakBrush => ThemeManager.GetBrush("Theme.TextSubtle");
         private static Brush GraphEndpointBrush => ThemeManager.GetBrush("Theme.Text");
+        private static Brush GraphSapBrush => ThemeManager.GetBrush("Theme.Data5");
 
         // Same colour as the card behind the graph: the ring it draws around each node cuts a
         // small gap into the line, which makes nodes on a busy line easier to tell apart.
@@ -687,6 +689,62 @@ namespace Zeitmanagement.ViewModel
                 Stroke = GraphEndpointBrush,
                 ToolTip = toolTip
             };
+
+        /// <summary>SAP-Ergebnis des angezeigten Tages (null: keine Buchungen oder Berechnung nicht möglich).</summary>
+        private SapDayResult _sapDay;
+
+        /// <summary>
+        /// Rechnet die SAP-Verrechnung des Monats wie die SAP-Seite und liefert den Tag. Fehler dürfen die
+        /// Stundenbuchung nie zerstören: dann gibt es einfach keine SAP-Zeit am Tagesende.
+        /// </summary>
+        private static SapDayResult ComputeSapDay(TimeTracker db, DateTime date)
+        {
+            try
+            {
+                var month = new DateTime(date.Year, date.Month, 1);
+                var last = month.AddMonths(1).AddDays(-1);
+                var inputs = new List<SapBookingInput>();
+                foreach (var e in db.GetTimeEntriesBetween(month.AddDays(-SapBookingViewModel.CarryLookbackDays), last))
+                {
+                    if (!TryParseTime(e.Startzeit, out var s) || !TryParseTime(e.Endzeit, out var en) || en <= s)
+                        continue;
+                    inputs.Add(new SapBookingInput
+                    {
+                        Date = e.Datum,
+                        StartMin = (int)s.TotalMinutes,
+                        EndMin = (int)en.TotalMinutes,
+                        Project = e.Projektname,
+                        IsExternal = e.IstExtern,
+                        RoundingMinutes = e.RundungMinuten
+                    });
+                }
+                var result = SapBookingCalculator.Calculate(inputs, month, db.GetWorkCalendar().IsNonWorkingDay);
+                return result.Days.FirstOrDefault(d => d.Date.Date == date.Date);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static string BuildSapExtensionTip(SapDayResult d, TimeSpan ownEnd, TimeSpan sapEnd, string extDuration)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"Im SAP länger als gebucht\n{FormatClock(ownEnd)} → {FormatClock(sapEnd)} · +{extDuration}");
+            if (d.RoundingExtendedMin > 0.5)
+                sb.Append($"\nAufrundung: +{(int)Math.Round(d.RoundingExtendedMin)} min (im SAP zu buchen)");
+            if (d.AddedBreakMin > 0.5)
+                sb.Append($"\nPause ergänzt: +{(int)Math.Round(d.AddedBreakMin)} min");
+            if (d.CarriedInMin > 0.5)
+            {
+                string from = string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)));
+                sb.Append($"\nVon Vortagen übernommen: +{(int)Math.Round(d.CarriedInMin)} min" + (from.Length > 0 ? $" ({from})" : string.Empty));
+            }
+            if (d.CarriedOutMin > 0.5)
+                sb.Append($"\nTagesgrenze 10 h: {(int)Math.Round(d.CarriedOutMin)} min auf den nächsten Arbeitstag übertragen");
+            sb.Append("\nGestrichelt: Zeit, die nur im SAP dazukommt; die Buchungen bleiben unverändert.");
+            return sb.ToString();
+        }
 
         private void BuildGraph()
         {
@@ -962,9 +1020,50 @@ namespace Zeitmanagement.ViewModel
             var dayEnd = timePoints[timePoints.Count - 1];
             double capBottomY = lowestY + GraphCapGap;
             trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, capTopY, GraphTrunkX, timeY[dayStart]), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
-            trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, timeY[dayEnd], GraphTrunkX, capBottomY), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
+
+            // Im SAP verlängertes Tagesende (Aufrundung, ergänzte Pause, übernommene Zeit): gestrichelt anfügen.
+            // Nur wenn der Tag eigene Buchungen hat und im SAP wirklich später endet als die letzte Buchung.
+            double extMin = _sapDay != null && _sapDay.HasOwnBookings ? _sapDay.SapEndMin - dayEnd.TotalMinutes : 0;
+            if (extMin > 0.5)
+            {
+                var sapEnd = TimeSpan.FromMinutes(_sapDay.SapEndMin);
+                double extStartY = lowestY;
+                double extY = extStartY + Math.Max(2 * GraphRowHeight, GraphPixelsPerSqrtMinute * Math.Sqrt(extMin));
+                string extDuration = FormatGraphDuration(TimeSpan.FromMinutes(extMin));
+                string extTip = BuildSapExtensionTip(_sapDay, dayEnd, sapEnd, extDuration);
+
+                trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, timeY[dayEnd], GraphTrunkX, extStartY), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
+                trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, extStartY, GraphTrunkX, extY), Stroke = GraphSapBrush, StrokeThickness = 3, Dashes = GraphBreakDashes });
+                trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, extY, GraphTrunkX, extY + GraphCapGap), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
+                GraphNodes.Add(new GraphNode
+                {
+                    Left = GraphTrunkX - GraphNodeHitSize / 2,
+                    Top = extY - GraphNodeHitSize / 2,
+                    HitSize = GraphNodeHitSize,
+                    Diameter = GraphNodeDiameter,
+                    Fill = GraphBackgroundBrush,
+                    Stroke = GraphSapBrush,
+                    ToolTip = extTip
+                });
+                labels.Add(new GraphLabel
+                {
+                    Top = (extStartY + extY) / 2 - GraphLabelHeight / 2,
+                    Height = GraphLabelHeight,
+                    TimeText = FormatTimeRange(dayEnd, sapEnd),
+                    Title = "Im SAP",
+                    Detail = $"+{extDuration} · Ende {FormatClock(sapEnd)}",
+                    Brush = GraphSapBrush,
+                    ToolTip = extTip
+                });
+                capBottomY = extY + GraphCapGap;
+                GraphNodes.Add(CreateCapNode(capBottomY, $"Ende im SAP {FormatClock(sapEnd)}"));
+            }
+            else
+            {
+                trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, timeY[dayEnd], GraphTrunkX, capBottomY), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
+                GraphNodes.Add(CreateCapNode(capBottomY, $"Ende {FormatClock(dayEnd)}"));
+            }
             GraphNodes.Add(CreateCapNode(capTopY, $"Beginn {FormatClock(dayStart)}"));
-            GraphNodes.Add(CreateCapNode(capBottomY, $"Ende {FormatClock(dayEnd)}"));
 
             foreach (var edge in trunkEdges.Concat(branchEdges).Concat(entryEdges))
                 GraphEdges.Add(edge);
