@@ -53,12 +53,13 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
-            new ChangelogRelease("2026.49.1", new DateTime(2026, 12, 2), "Rundung passt in die Anwesenheit",
-                Neu("Aufgerundete Zeit wird im SAP nicht mehr über deine Anwesenheit hinaus gebucht. Passt die Aufrundung nicht mehr in den Tag, wird sie abgeschnitten und auf den nächsten Arbeitstag gelegt, nie auf Wochenende, Feiertag oder Urlaub. Ist auch dieser Tag mit 10 Stunden voll, wandert der Rest weiter."),
-                Neu("Aufrundung, die durch externe Zeit oder den Überschuss-Speicher gedeckt ist, bleibt an ihrem Tag, weil sie im SAP nicht gebucht werden muss."),
-                Neu("Die Tageskarten zeigen jetzt zuerst deine tatsächlich gebuchte Zeit („Gebucht“). Wurde an dem Tag Zeit dazugerechnet, etwa übertragene Stunden, übertragene Aufrundung oder eine ergänzte Pause, steht darunter hervorgehoben die neue Zeit „Im SAP“. Tage, an denen nur übertragene Zeit liegt, sagen „keine eigenen Buchungen“."),
-                Neu("Neue Kennzahlen in der SAP-Verrechnung: „Arbeitszeit im SAP“ (inklusive übertragener Zeit und ergänzter Pause) und „Aufrundung übertragen“. Die Kennzahl „Arbeitszeit“ zeigt jetzt die tatsächlich gebuchte Zeit."),
-                Verbessert("Erklärzeilen und Tooltips unterscheiden zwischen Zeit über der 10-Stunden-Grenze und übertragener Aufrundung und nennen den Tag, von dem sie stammt.")),
+            new ChangelogRelease("2026.49.1", new DateTime(2026, 12, 2), "Rundung verlängert den Tag statt ihn zu überbuchen",
+                Neu("Im SAP wird nie mehr gebucht, als du anwesend warst. Muss aufgerundete Zeit gebucht werden und passt sie nicht in deine Arbeitszeit, verlängert sie den Tag. Fehlt dadurch die gesetzliche Pause, wird sie bei Bedarf ergänzt. Ein Tag wird dabei höchstens 10 Stunden lang, alles darüber wandert wie bisher auf den nächsten Arbeitstag."),
+                Neu("Aufrundung, die durch externe Zeit oder den Überschuss-Speicher gedeckt ist, ändert nichts: Sie muss nicht gebucht werden und verlängert den Tag deshalb nicht."),
+                Neu("Die Tageskarten zeigen zuerst deine tatsächlich gebuchte Zeit („Gebucht“). Ist der Tag im SAP anders, steht darunter hervorgehoben die neue Zeit „Im SAP“ mit Ende und Dauer. Tage, an denen nur übernommene Zeit liegt, sagen „keine eigenen Buchungen“."),
+                Neu("Neue Kennzahlen in der SAP-Verrechnung: „Arbeitszeit im SAP“ und „Tag verlängert“. Die Kennzahl „Arbeitszeit“ zeigt jetzt die tatsächlich gebuchte Zeit."),
+                Neu("In der Stundenbuchung hängt am Ende des Tages gestrichelt die Zeit, die der Tag im SAP länger ist als gebucht: durch Aufrundung, ergänzte Pause oder von früheren Tagen übernommene Zeit. Der Tooltip schlüsselt auf, woher sie kommt. So siehst du auf einen Blick, wie sich deine Zeiten verändern."),
+                Verbessert("Die Zeitleisten der Tageskarten reichen jetzt bis zum neuen Ende im SAP, und die Erklärzeilen nennen die Verlängerung ausdrücklich.")),
 
             new ChangelogRelease("2026.49.0", new DateTime(2026, 11, 30), "Tagesgrenze in der SAP-Verrechnung",
                 Neu("Die SAP-Verrechnung kennt jetzt die Tagesgrenze von 10 Stunden: Arbeitest du an einem Tag länger (parallele Buchungen zählen einmal), wird die Zeit danach auf den nächsten Arbeitstag gerechnet, nie auf Samstag, Sonntag, einen Feiertag oder einen Urlaubstag, und dort hinter deine eigenen Buchungen gesetzt. Reicht auch dieser Tag nicht, geht der Rest weiter. Das gilt auch über den Monatswechsel hinweg."),
