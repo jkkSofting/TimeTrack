@@ -1,0 +1,231 @@
+// Target: .NET Framework + C# 7.3
+using System;
+using System.Linq;
+using Xunit;
+using Zeitmanagement.Helpers;
+
+namespace Zeitmanagement.Tests
+{
+    /// <summary>Tagesgrenze der SAP-Verrechnung: Zeit über 10 Stunden wandert auf den nächsten Tag, die Pause wird ergänzt.</summary>
+    public class SapDayLimitTests
+    {
+        private static readonly DateTime Mon = new DateTime(2026, 11, 9);
+
+        private static int M(int h, int m) { return h * 60 + m; }
+
+        private static SapBookingInput In(DateTime day, int sh, int sm, int eh, int em, bool external = true, string project = "P")
+        {
+            return new SapBookingInput { Date = day, Project = project, IsExternal = external, StartMin = M(sh, sm), EndMin = M(eh, em) };
+        }
+
+        [Fact]
+        public void Day_up_to_ten_hours_is_untouched()
+        {
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 18, 0) });
+            var d = r.Days.Single();
+            Assert.False(d.IsAdjusted);
+            Assert.Equal(M(18, 0), d.LastEndMin);
+            Assert.Equal(0, d.AddedBreakMin);
+        }
+
+        [Fact]
+        public void Excess_over_ten_hours_moves_to_next_day_and_break_is_added()
+        {
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 19, 0) });
+            Assert.Equal(2, r.Days.Count);
+
+            var d1 = r.Days[0];
+            Assert.Equal(60, d1.CarriedOutMin);
+            Assert.Equal(M(8, 0), d1.FirstStartMin);
+            Assert.Equal(45, d1.AddedBreakMin);
+            Assert.Equal(M(18, 45), d1.LastEndMin); // 10 h Arbeit + 45 min nicht gemachte Pause
+            Assert.Equal(600, d1.ExternalMin);
+
+            var d2 = r.Days[1];
+            Assert.Equal(Mon.AddDays(1), d2.Date);
+            Assert.Equal(60, d2.CarriedInMin);
+            Assert.Equal(new[] { Mon }, d2.CarriedInFrom.ToArray());
+            Assert.Equal(M(8, 0), d2.FirstStartMin);   // Tagesbeginn des Quelltags
+            Assert.Equal(M(9, 0), d2.LastEndMin);
+            Assert.Equal(60, d2.ExternalMin);
+            Assert.True(d2.Segments.All(s => s.IsCarried));
+            Assert.Equal(660, r.ExternalMin);           // nichts geht verloren
+        }
+
+        [Fact]
+        public void Break_already_taken_is_not_added_again()
+        {
+            // 08:00-13:00, 45 min Pause, 13:45-19:45 = 11 h Arbeit
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 8, 0, 13, 0), In(Mon, 13, 45, 19, 45)
+            });
+            var d1 = r.Days[0];
+            Assert.Equal(0, d1.AddedBreakMin);
+            Assert.Equal(45, d1.TakenBreakMin);
+            Assert.Equal(M(18, 45), d1.LastEndMin);
+            Assert.Equal(60, d1.CarriedOutMin);
+        }
+
+        [Fact]
+        public void Shorter_break_is_topped_up()
+        {
+            // 20 min Pause gemacht, 25 min fehlen
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 8, 0, 13, 0), In(Mon, 13, 20, 19, 20)
+            });
+            var d1 = r.Days[0];
+            Assert.Equal(25, d1.AddedBreakMin);
+            Assert.Equal(M(18, 45), d1.LastEndMin);
+        }
+
+        [Fact]
+        public void Carried_time_is_appended_after_own_bookings_with_break_when_needed()
+        {
+            // Tag 2: 4 h eigene Arbeit + 1 h Übertrag = 5 h: keine Pause nötig
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 8, 0, 19, 0),
+                In(Mon.AddDays(1), 9, 0, 13, 0)
+            });
+            var d2 = r.Days[1];
+            Assert.Equal(60, d2.CarriedInMin);
+            Assert.Equal(0, d2.AddedBreakMin);
+            Assert.Equal(M(9, 0), d2.FirstStartMin);
+            Assert.Equal(M(14, 0), d2.LastEndMin);
+        }
+
+        [Fact]
+        public void Carried_time_pushing_next_day_over_six_hours_adds_30_minute_break()
+        {
+            // Tag 2: 6 h eigene Arbeit + 1 h Übertrag = 7 h > 6 h: 30 min Pause ergänzt
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 8, 0, 19, 0),
+                In(Mon.AddDays(1), 8, 0, 14, 0)
+            });
+            var d2 = r.Days[1];
+            Assert.Equal(30, d2.AddedBreakMin);
+            Assert.Equal(M(14, 0), d2.AddedBreakStartMin);
+            Assert.Equal(M(15, 30), d2.LastEndMin); // 14:00 + 30 min Pause + 1 h
+        }
+
+        [Fact]
+        public void Excess_from_friday_goes_to_monday_not_the_weekend()
+        {
+            var fri = Mon.AddDays(4);
+            var r = SapBookingCalculator.Calculate(new[] { In(fri, 8, 0, 19, 0) });
+            Assert.Equal(2, r.Days.Count);
+            Assert.Equal(fri, r.Days[0].Date);
+            Assert.Equal(Mon.AddDays(7), r.Days[1].Date);
+            Assert.Equal(DayOfWeek.Monday, r.Days[1].Date.DayOfWeek);
+            Assert.Equal(60, r.Days[1].CarriedInMin);
+        }
+
+        [Fact]
+        public void Overflow_on_a_weekend_day_goes_to_monday_and_nothing_lands_on_sunday()
+        {
+            var sat = Mon.AddDays(5);
+            var r = SapBookingCalculator.Calculate(new[] { In(sat, 8, 0, 19, 0) });
+            Assert.Equal(new[] { sat, Mon.AddDays(7) }, r.Days.Select(d => d.Date).ToArray());
+        }
+
+        [Fact]
+        public void Carry_waiting_over_the_weekend_is_merged_with_weekend_work_overflow()
+        {
+            var fri = Mon.AddDays(4);
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(fri, 8, 0, 19, 0),               // 1 h Übertrag
+                In(fri.AddDays(1), 8, 0, 20, 0)     // Samstag: 2 h Überhang
+            });
+            Assert.Equal(new[] { fri, fri.AddDays(1), fri.AddDays(3) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(DayOfWeek.Monday, r.Days[2].Date.DayOfWeek);
+            Assert.Equal(180, r.Days[2].ExternalMin);
+            Assert.Equal(180, r.Days[2].CarriedInMin);
+        }
+
+        [Fact]
+        public void Excess_skips_holidays_and_vacation()
+        {
+            var fri = Mon.AddDays(4); // 13.11.2026
+            var calendar = new WorkCalendar("", new[]
+            {
+                new VacationPeriod { From = Mon.AddDays(8), To = Mon.AddDays(9) }   // Di 17. und Mi 18.
+            });
+            Func<DateTime, bool> blocked = d => d == Mon.AddDays(7) || calendar.IsNonWorkingDay(d);   // Mo 16. als Feiertag
+
+            var r = SapBookingCalculator.Calculate(new[] { In(fri, 8, 0, 19, 0) }, null, blocked);
+            Assert.Equal(new[] { fri, Mon.AddDays(10) }, r.Days.Select(d => d.Date).ToArray());   // Do 19.
+        }
+
+        [Fact]
+        public void Own_bookings_on_a_holiday_are_still_calculated_normally()
+        {
+            var holiday = Mon.AddDays(1);
+            var r = SapBookingCalculator.Calculate(new[] { In(holiday, 8, 0, 12, 0) }, null, d => d == holiday);
+            Assert.Equal(240, r.Days.Single().ExternalMin);
+        }
+
+        [Fact]
+        public void A_calendar_that_blocks_everything_does_not_loop_forever()
+        {
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 19, 0) }, null, d => true);
+            Assert.Single(r.Days);
+        }
+
+        [Fact]
+        public void Excess_cascades_over_several_days()
+        {
+            // 22 h an einem Tag: 10 h bleiben, 10 h am Folgetag, 2 h am übernächsten
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 0, 0, 22, 0) });
+            Assert.Equal(3, r.Days.Count);
+            Assert.Equal(new double[] { 600, 600, 120 }, r.Days.Select(d => d.ExternalMin).ToArray());
+        }
+
+        [Fact]
+        public void Parallel_bookings_count_once_towards_the_limit()
+        {
+            // zwei parallele Buchungen über 6 h: nur 6 h Arbeit, nichts wird übertragen
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 8, 0, 14, 0, true, "A"), In(Mon, 8, 0, 14, 0, true, "B")
+            });
+            Assert.Single(r.Days);
+            Assert.False(r.Days[0].IsAdjusted);
+        }
+
+        [Fact]
+        public void Month_scope_uses_previous_month_carry_but_does_not_report_it()
+        {
+            var lastOfOct = new DateTime(2026, 10, 30); // Freitag: Übertrag landet am Montag, 2.11.
+            var r = SapBookingCalculator.Calculate(new[] { In(lastOfOct, 8, 0, 19, 0) }, new DateTime(2026, 11, 1));
+            var d = r.Days.Single();
+            Assert.Equal(new DateTime(2026, 11, 2), d.Date);
+            Assert.Equal(60, d.CarriedInMin);
+        }
+
+        [Fact]
+        public void Month_scope_drops_carry_beyond_month_end()
+        {
+            var lastOfNov = new DateTime(2026, 11, 30);
+            var r = SapBookingCalculator.Calculate(new[] { In(lastOfNov, 8, 0, 19, 0) }, new DateTime(2026, 11, 1));
+            var d = r.Days.Single();
+            Assert.Equal(60, d.CarriedOutMin);
+            Assert.Equal(600, d.ExternalMin);
+        }
+
+        [Theory]
+        [InlineData(300, 0)]
+        [InlineData(360, 0)]
+        [InlineData(361, 30)]
+        [InlineData(540, 30)]
+        [InlineData(541, 45)]
+        [InlineData(600, 45)]
+        public void Required_break_follows_legal_rule(int work, int expected)
+        {
+            Assert.Equal(expected, SapBookingCalculator.RequiredBreakMinutes(work));
+        }
+    }
+}

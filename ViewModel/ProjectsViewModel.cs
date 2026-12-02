@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
@@ -25,8 +27,192 @@ namespace Zeitmanagement.ViewModel
             set
             {
                 SetProperty(ref _searchText, value);
-                ProjectsView.Refresh();
+                UpdateView();
             }
+        }
+
+        private bool _showInactive;
+
+        private bool _showRoundedHours;
+
+        /// <summary>
+        /// false = Stunden netto (tatsächlich gebucht), true = jede Buchung auf die Rundung des Projekts aufgerundet.
+        /// Gilt nur für die Anzeige und wird nur für die Sitzung gehalten.
+        /// </summary>
+        public bool ShowRoundedHours
+        {
+            get => _showRoundedHours;
+            set
+            {
+                if (!SetProperty(ref _showRoundedHours, value)) return;
+
+                foreach (var item in Projects)
+                    item.ZeigeGerundet = value;
+
+                RaisePropertyChanged(nameof(IsNettoSelected));
+                UpdateView();
+            }
+        }
+
+        /// <summary>Segment „Netto“ im Umschalter (Gegenstück zu <see cref="ShowRoundedHours"/>).</summary>
+        public bool IsNettoSelected
+        {
+            get => !_showRoundedHours;
+            set
+            {
+                if (value) ShowRoundedHours = false;
+            }
+        }
+
+        /// <summary>Zeigt auch inaktive Projekte (Schalter „Aktiv“ aus) an; standardmäßig sind sie ausgeblendet.</summary>
+        public bool ShowInactive
+        {
+            get => _showInactive;
+            set
+            {
+                if (SetProperty(ref _showInactive, value))
+                    UpdateView();
+            }
+        }
+
+        // --- Filter-Panel (Typ, Kunde, Rundung, nur mit Buchungen) ---
+
+        /// <summary>Filterleiste auf der Seite ein-/ausgeklappt (nur für die Sitzung).</summary>
+        private bool _isFilterPanelOpen;
+        public bool IsFilterPanelOpen { get => _isFilterPanelOpen; set => SetProperty(ref _isFilterPanelOpen, value); }
+
+        private ProjectFilterCriteria _criteria = new ProjectFilterCriteria();   // Feld-Initialisierer, damit FilterProject vor dem ersten UpdateView nicht null sieht
+
+        // Typ (Segment)
+        private ProjectTypeFilter _typeFilter = ProjectTypeFilter.Alle;
+        public bool IsTypeAll    { get => _typeFilter == ProjectTypeFilter.Alle;   set { if (value) SetTypeFilter(ProjectTypeFilter.Alle); } }
+        public bool IsTypeIntern { get => _typeFilter == ProjectTypeFilter.Intern; set { if (value) SetTypeFilter(ProjectTypeFilter.Intern); } }
+        public bool IsTypeExtern { get => _typeFilter == ProjectTypeFilter.Extern; set { if (value) SetTypeFilter(ProjectTypeFilter.Extern); } }
+
+        private void SetTypeFilter(ProjectTypeFilter t)
+        {
+            if (_typeFilter == t) return;
+            _typeFilter = t;
+            RaisePropertyChanged(nameof(IsTypeAll));
+            RaisePropertyChanged(nameof(IsTypeIntern));
+            RaisePropertyChanged(nameof(IsTypeExtern));
+            UpdateView();
+        }
+
+        // Kunde
+        public ObservableCollection<string> Customers { get; } = new ObservableCollection<string>();
+
+        private string _customerFilter = ProjectFilter.AllCustomers;
+
+        public string CustomerFilter
+        {
+            get => _customerFilter;
+            set
+            {
+                if (value == null) return;   // ComboBox schreibt null, wenn Customers neu aufgebaut wird; ignorieren, RebuildCustomers stellt die Auswahl wieder her
+                if (SetProperty(ref _customerFilter, value)) UpdateView();
+            }
+        }
+
+        // Rundung
+        public ProjectRoundingChoice[] RoundingFilterChoices => ProjectFilter.RoundingChoices;
+
+        private ProjectRoundingChoice _selectedRoundingFilter = ProjectFilter.RoundingChoices[0];
+
+        public ProjectRoundingChoice SelectedRoundingFilter
+        {
+            get => _selectedRoundingFilter;
+            set { if (value != null && SetProperty(ref _selectedRoundingFilter, value)) UpdateView(); }
+        }
+
+        // Nur mit Buchungen
+        private bool _onlyWithBookings;
+
+        public bool OnlyWithBookings
+        {
+            get => _onlyWithBookings;
+            set { if (SetProperty(ref _onlyWithBookings, value)) UpdateView(); }
+        }
+
+        // Abgeleitet (nur lesen)
+        public int ActiveFilterCount => ProjectFilter.CountActive(_criteria);
+        public bool HasActiveFilters => ActiveFilterCount > 0;
+        public string FilterButtonText => ActiveFilterCount > 0 ? "Filter (" + ActiveFilterCount + ")" : "Filter";
+
+        /// <summary>Statuszeile unter dem Titel, z. B. „4 von 12 Projekten · 3 inaktive Projekte ausgeblendet“; null wenn nichts zu sagen ist.</summary>
+        public string ListStatusText { get; private set; }
+
+        /// <summary>Leerzustand der Tabelle, wenn Projekte da sind, aber alle Filter sie ausschließen; sonst null.</summary>
+        public string EmptyText { get; private set; }
+
+        public DelegateCommand ResetFilterPanelCommand { get; }
+
+        // Sortierung (Dropdown; setzt ProjectsView.SortDescriptions, bleibt mit der Spaltenkopf-Sortierung synchron)
+        public ProjectSortOption[] SortChoices => ProjectSort.Choices;
+
+        private ProjectSortOption _selectedSort = ProjectSort.Choices[0];
+
+        public ProjectSortOption SelectedSort
+        {
+            get => _selectedSort;
+            set { if (value != null && SetProperty(ref _selectedSort, value) && !_syncingSort) ApplySort(); }
+        }
+
+        private bool _sortDescending;
+
+        public bool IsSortAscending  { get => !_sortDescending; set { if (value) SetSortDescending(false); } }
+        public bool IsSortDescending { get => _sortDescending;  set { if (value) SetSortDescending(true); } }
+
+        private void SetSortDescending(bool descending)
+        {
+            if (_sortDescending == descending) return;
+            _sortDescending = descending;
+            RaisePropertyChanged(nameof(IsSortAscending));
+            RaisePropertyChanged(nameof(IsSortDescending));
+            if (!_syncingSort) ApplySort();
+        }
+
+        // true, solange Dropdown/Richtung und View-SortDescriptions sich gegenseitig nachziehen (verhindert Rückkopplung)
+        private bool _syncingSort;
+
+        /// <summary>Spaltenkopf-Klick (DataGrid ändert SortDescriptions): Dropdown und Richtung nachziehen.</summary>
+        private void OnViewSortDescriptionsChanged(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (_syncingSort) return;
+            var descriptions = ProjectsView.SortDescriptions;
+            // Clear/Add des DataGrids: Zwischenzustand ohne Beschreibung ignorieren, der folgende Add setzt den Endstand
+            if (descriptions.Count == 0) return;
+
+            _syncingSort = true;
+            try
+            {
+                var first = descriptions[0];
+                var choice = ProjectSort.ChoiceFromProperty(first.PropertyName);
+                SelectedSort = ProjectSort.Choices.First(c => c.Value == choice);
+                SetSortDescending(ProjectSort.IsDescending(first.Direction));
+            }
+            finally { _syncingSort = false; }
+        }
+
+        private void ApplySort()
+        {
+            var descriptions = ProjectsView.SortDescriptions;
+            _syncingSort = true;
+            try
+            {
+                descriptions.Clear();
+
+                var property = ProjectSort.PropertyName(_selectedSort.Value);
+                if (property == null) return;
+
+                descriptions.Add(new SortDescription(property,
+                    _sortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending));
+
+                // Sekundaer nach Name, damit gleiche Werte in stabiler Reihenfolge erscheinen.
+                if (property != "Projektname")
+                    descriptions.Add(new SortDescription("Projektname", ListSortDirection.Ascending));
+            }
+            finally { _syncingSort = false; }
         }
 
         /// <summary>Anzeige der globalen Standardrundung, z. B. „Standardrundung: 15 Minuten“.</summary>
@@ -87,6 +273,7 @@ namespace Zeitmanagement.ViewModel
 
             ProjectsView = CollectionViewSource.GetDefaultView(Projects);
             ProjectsView.Filter = FilterProject;
+            ((INotifyCollectionChanged)ProjectsView.SortDescriptions).CollectionChanged += OnViewSortDescriptionsChanged;
 
             RefreshCommand = new DelegateCommand(_ => Refresh());
             NewProjectCommand = new DelegateCommand(_ => StartNew());
@@ -105,6 +292,7 @@ namespace Zeitmanagement.ViewModel
 
             FilterProjectsCommand = new DelegateCommand(_ => FilterProjectsCommandExecute(null));
             ResetProjectsFilterCommand = new DelegateCommand(_ => ResetProjectsCommandExecute(null));
+            ResetFilterPanelCommand = new DelegateCommand(_ => ResetFilterPanel(), _ => HasActiveFilters);
 
             Refresh();
         }
@@ -132,6 +320,7 @@ namespace Zeitmanagement.ViewModel
                     var entries = MainViewModel.DbInstance.GetTimeEntriesForProject(p.Projektname);
                     int count = 0;
                     double hours = 0;
+                    var entryMinutes = new List<int>();
 
                     foreach (var entry in entries)
                     {
@@ -163,6 +352,7 @@ namespace Zeitmanagement.ViewModel
                             duration = duration.Add(TimeSpan.FromDays(1));
 
                         hours += duration.TotalHours;
+                        entryMinutes.Add(ProjectHours.ToMinutes(duration));
                         count++;
                     }
 
@@ -183,7 +373,9 @@ namespace Zeitmanagement.ViewModel
                         RundungGlobal = p.RundungGlobal,
                         QuickSelectAktiv = p.QuickSelectAktiv,
                         Buchungen = count,
-                        Stunden = Math.Round(hours, 2)
+                        Stunden = Math.Round(hours, 2),
+                        StundenGerundet = Math.Round(ProjectHours.RoundedHours(entryMinutes, p.RundungMinuten), 2),
+                        ZeigeGerundet = _showRoundedHours
                     };
 
                     // Subscribed only after the initializer, so loading doesn't write back to the DB.
@@ -197,7 +389,26 @@ namespace Zeitmanagement.ViewModel
                 // Hole Buchungen für dieses Projekt (falls du sie in der DB nicht schon aggregierst)
             }
 
+            RebuildCustomers();
+            UpdateView();
+        }
+
+        /// <summary>Wendet Suche, Inaktiv- und Panel-Filter neu an und aktualisiert Statuszeile, Leerzustand und Filter-Zähler.</summary>
+        private void UpdateView()
+        {
+            _criteria = BuildCriteria();
             ProjectsView.Refresh();
+
+            var counts = ProjectFilter.Count(Projects, _criteria);
+            ListStatusText = ProjectFilter.StatusText(counts);
+            EmptyText = counts.Shown == 0 && Projects.Count > 0 ? "Keine Projekte passen zu den aktuellen Filtern." : null;
+
+            RaisePropertyChanged(nameof(ListStatusText));
+            RaisePropertyChanged(nameof(EmptyText));
+            RaisePropertyChanged(nameof(ActiveFilterCount));
+            RaisePropertyChanged(nameof(HasActiveFilters));
+            RaisePropertyChanged(nameof(FilterButtonText));
+            ResetFilterPanelCommand?.RaiseCanExecuteChanged();
         }
 
         private void OnProjectItemChanged(object sender, PropertyChangedEventArgs e)
@@ -206,32 +417,27 @@ namespace Zeitmanagement.ViewModel
 
             var item = (ProjectItemVM)sender;
             MainViewModel.DbInstance.SetProjectQuickSelectActive(item.Projektname, item.QuickSelectAktiv);
+            UpdateView();
             _projectsChanged?.Invoke();
         }
 
-        private bool FilterProject(object obj)
-        {
-            if (string.IsNullOrWhiteSpace(SearchText))
-                return true;
-
-            var it = obj as ProjectItemVM;
-            if (it == null)
-                return false;
-
-            var q = SearchText.Trim();
-            return (it.Projektname?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
-                   || (it.Kunde?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
-                   || (it.Kostentraeger?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0;
-        }
+        private bool FilterProject(object obj) => ProjectFilter.Matches(obj as ProjectItemVM, _criteria);
 
         // --- Delete ---
+        private readonly IConfirmService _confirm = new MessageBoxConfirmService();
+
         private void DeleteProject(ProjectItemVM item)
         {
             if (item == null) return;
 
-            MainViewModel.DbInstance.DeleteProject(item.Projektname);
+            var db = MainViewModel.DbInstance;
+            int count = db.CountTimeEntries(item.Projektname);
+            if (!_confirm.Confirm(ConfirmTexts.MoveProjectText(item.Projektname, count), ConfirmTexts.MoveProjectTitle))
+                return;
+
+            db.MoveProjectToTrash(item.Projektname);
             Refresh();
-            _projectsChanged?.Invoke();
+            _projectsChanged?.Invoke();   // Quick Switch neu laden
         }
 
         // --- Neu / Bearbeiten / Standardrundung (alles als Overlay) ---
@@ -265,6 +471,43 @@ namespace Zeitmanagement.ViewModel
             _projectsChanged?.Invoke();
         }
 
+        // --- Filter-Panel ---
+        private void ResetFilterPanel()
+        {
+            _typeFilter = ProjectTypeFilter.Alle;
+            _customerFilter = ProjectFilter.AllCustomers;
+            _selectedRoundingFilter = ProjectFilter.RoundingChoices[0];
+            _onlyWithBookings = false;
+            RaisePropertyChanged(nameof(IsTypeAll));
+            RaisePropertyChanged(nameof(IsTypeIntern));
+            RaisePropertyChanged(nameof(IsTypeExtern));
+            RaisePropertyChanged(nameof(CustomerFilter));
+            RaisePropertyChanged(nameof(SelectedRoundingFilter));
+            RaisePropertyChanged(nameof(OnlyWithBookings));
+            UpdateView();   // nur EIN Refresh
+        }
+
+        private void RebuildCustomers()
+        {
+            var wanted = _customerFilter;
+            var list = ProjectFilter.BuildCustomerList(Projects.Select(p => p.Kunde));
+            Customers.Clear();
+            foreach (var c in list) Customers.Add(c);
+            // Auswahl bleibt, wenn der Kunde noch existiert (Zeitraumfilter kann ihn entfernen), sonst "Alle Kunden"
+            _customerFilter = list.Contains(wanted) ? wanted : ProjectFilter.AllCustomers;
+            RaisePropertyChanged(nameof(CustomerFilter));   // ComboBox neu auf den Wert setzen (Clear hat SelectedItem auf null gesetzt)
+        }
+
+        private ProjectFilterCriteria BuildCriteria() => new ProjectFilterCriteria
+        {
+            SearchText = SearchText,
+            ShowInactive = ShowInactive,
+            Type = _typeFilter,
+            Customer = _customerFilter,
+            Rounding = _selectedRoundingFilter.Value,
+            OnlyWithBookings = _onlyWithBookings
+        };
+
         // --- Filter ---
         private void ResetProjectsCommandExecute(object _)
         {
@@ -280,7 +523,7 @@ namespace Zeitmanagement.ViewModel
         }
     }
 
-    internal sealed class ProjectItemVM : BindableBase
+    internal sealed class ProjectItemVM : BindableBase, IProjectFilterItem
     {
         public string Projektname { get => _projektname; set => SetProperty(ref _projektname, value); }
         public string Kunde { get => _kunde; set => SetProperty(ref _kunde, value); }
@@ -300,13 +543,25 @@ namespace Zeitmanagement.ViewModel
         /// <summary>Anzeige: „Standard (15 Minuten)“, „Aus“, „10 Minuten“.</summary>
         public string RundungText => RoundingOptions.LabelFor(_rundungGlobal, _rundungEigenMinuten, _globalRundungMinuten);
         public int Buchungen { get => _buchungen; set => SetProperty(ref _buchungen, value); }
-        public double Stunden { get => _stunden; set => SetProperty(ref _stunden, value); }
+        /// <summary>Stunden netto: die tatsächlich gebuchte Zeit ohne Rundung.</summary>
+        public double Stunden { get => _stunden; set { SetProperty(ref _stunden, value); RaisePropertyChanged(nameof(StundenAnzeige)); } }
+        /// <summary>Stunden, wenn jede Buchung auf die Rundung des Projekts aufgerundet wird (SAP-Verrechnung).</summary>
+        public double StundenGerundet { get => _stundenGerundet; set { SetProperty(ref _stundenGerundet, value); RaisePropertyChanged(nameof(StundenAnzeige)); RaisePropertyChanged(nameof(StundenTooltip)); } }
+        /// <summary>true = <see cref="StundenGerundet"/> anzeigen, sonst <see cref="Stunden"/>. Vom ViewModel für alle Zeilen gesetzt.</summary>
+        public bool ZeigeGerundet { get => _zeigeGerundet; set { SetProperty(ref _zeigeGerundet, value); RaisePropertyChanged(nameof(StundenAnzeige)); RaisePropertyChanged(nameof(StundenTooltip)); } }
+        /// <summary>Der angezeigte Stundenwert je nach Modus; zum Sortieren der Spalte „Stunden“.</summary>
+        public double StundenAnzeige => _zeigeGerundet ? _stundenGerundet : _stunden;
+        /// <summary>Tooltip der Stundenzelle: im gerundeten Modus bei eigener Rundung „netto X, gerundet Y“, sonst leer.</summary>
+        public string StundenTooltip => _zeigeGerundet && _rundungMinuten > 0
+            ? "netto " + _stunden.ToString("0.00") + ", gerundet " + _stundenGerundet.ToString("0.00")
+            : null;
 
         private string _projektname, _kunde, _kostentraeger;
         private int _buchungen, _rundungMinuten, _rundungEigenMinuten, _globalRundungMinuten;
         private bool _rundungGlobal;
         private bool _istExtern;
         private bool _quickSelectAktiv;
-        private double _stunden;
+        private bool _zeigeGerundet;
+        private double _stunden, _stundenGerundet;
     }
 }

@@ -89,6 +89,7 @@
     </ApplicationDefinition>
     <Compile Include="TimeTracker.cs" />
     <Compile Include="TimeTracker.Controlling.cs" />
+    <Compile Include="TimeTracker.Calendar.cs" />
     <Compile Include="TimeTracker.Export.cs" />
     <Compile Include="TimeTracker.Plugins.cs" />
     <Compile Include="TimeTracker.Todo.cs" />
@@ -101,6 +102,8 @@
     <Compile Include="Helpers\ControllingImportService.cs" />
     <Compile Include="Helpers\ControllingModels.cs" />
     <Compile Include="Helpers\ControllingOverview.cs" />
+    <Compile Include="Helpers\ConfirmService.cs" />
+    <Compile Include="Helpers\MessageBoxConfirmService.cs" />
     <Compile Include="Helpers\CsvExporter.cs" />
     <Compile Include="Helpers\ExportFileName.cs" />
     <Compile Include="Helpers\ExportModels.cs" />
@@ -123,7 +126,10 @@
     <Compile Include="Helpers\PenguinEasterEgg.cs" />
     <Compile Include="Helpers\PresentationDetector.cs" />
     <Compile Include="Helpers\ProjectControllingExcelReader.cs" />
+    <Compile Include="Helpers\ProjectFilter.cs" />
+    <Compile Include="Helpers\ProjectHours.cs" />
     <Compile Include="Helpers\RoundingOptions.cs" />
+    <Compile Include="Helpers\WorkCalendar.cs" />
     <Compile Include="Helpers\SafeFile.cs" />
     <Compile Include="Helpers\SapBookingCalculator.cs" />
     <Compile Include="Helpers\SessionActivityMonitor.cs" />
@@ -160,6 +166,7 @@
     <Compile Include="ViewModel\OverlayViewModelBase.cs" />
     <Compile Include="ViewModel\EntryEditOverlayViewModel.cs" />
     <Compile Include="ViewModel\TodoViewModel.cs" />
+    <Compile Include="ViewModel\TrashViewModel.cs" />
     <Compile Include="Views\CountUpTextblock.cs" />
     <Compile Include="Views\DashboardView.xaml.cs">
       <DependentUpon>DashboardView.xaml</DependentUpon>
@@ -221,6 +228,9 @@
     </Compile>
     <Compile Include="Views\TodoView.xaml.cs">
       <DependentUpon>TodoView.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Views\TrashView.xaml.cs">
+      <DependentUpon>TrashView.xaml</DependentUpon>
     </Compile>
     <Page Include="MainWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
@@ -298,6 +308,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Views\NotesView.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Views\TrashView.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
