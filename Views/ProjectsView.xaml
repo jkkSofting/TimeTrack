@@ -209,10 +209,15 @@
                                     Width="180"
                                     Margin="0,4,0,0"
                                     AutomationProperties.Name="Nach Rundung filtern"
-                                    DisplayMemberPath="Text"
                                     ItemsSource="{Binding RoundingFilterChoices}"
                                     SelectedItem="{Binding SelectedRoundingFilter, Mode=TwoWay}"
-                                    ToolTip="Filtert nach der Einstellung am Projekt, wie in der Spalte „Rundung“" />
+                                    ToolTip="Filtert nach der Einstellung am Projekt, wie in der Spalte „Rundung“">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Text}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                             </StackPanel>
                             <CheckBox
                                 Margin="0,18,20,0"
@@ -227,10 +232,15 @@
                                     Width="180"
                                     Margin="0,4,0,0"
                                     AutomationProperties.Name="Sortieren nach"
-                                    DisplayMemberPath="Text"
                                     ItemsSource="{Binding SortChoices}"
                                     SelectedItem="{Binding SelectedSort, Mode=TwoWay}"
-                                    ToolTip="Sortiert die Liste. „Spaltenkopf“ lässt die Sortierung über die Spaltenköpfe zu." />
+                                    ToolTip="Sortiert die Liste. „Spaltenkopf“ lässt die Sortierung über die Spaltenköpfe zu.">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Text}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Text.Label}" Text="REIHENFOLGE" />
