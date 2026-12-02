@@ -54,6 +54,10 @@ namespace Zeitmanagement.Helpers
         public bool IsCarried { get; set; }
         /// <summary>Tag, von dem der übernommene Abschnitt stammt (nur bei <see cref="IsCarried"/>).</summary>
         public DateTime? CarriedFrom { get; set; }
+        /// <summary>Der übernommene Abschnitt ist Aufrundung eines früheren Tages (nicht Zeit über der Tagesgrenze).</summary>
+        public bool CarriedIsRounding { get; set; }
+        /// <summary>Index der Buchung in der sortierten Tagesliste (intern, für die Kürzung der Aufrundung).</summary>
+        internal int EntryIndex { get; set; }
     }
 
     /// <summary>Zeitraum, in dem Überschuss entsteht (mehrere externe Projekte laufen parallel).</summary>
@@ -87,6 +91,18 @@ namespace Zeitmanagement.Helpers
         public int DisplayEndMin { get; set; }
         /// <summary>Arbeitszeit: erste Buchung bis Ende letzte Buchung (real, ohne Aufrundung).</summary>
         public double SpanMin => LastEndMin - FirstStartMin;
+        /// <summary>true, wenn der Tag eigene Buchungen hat (sonst besteht er nur aus übertragener Zeit).</summary>
+        public bool HasOwnBookings { get; set; }
+        /// <summary>Erste eigene Buchung des Tages, wie gebucht (Minuten seit 00:00).</summary>
+        public int OwnStartMin { get; set; }
+        /// <summary>Ende der letzten eigenen Buchung des Tages, wie gebucht (ohne Rundung, Übertrag und Pause).</summary>
+        public int OwnEndMin { get; set; }
+        /// <summary>Tatsächlich gebuchte Arbeitszeit: erste bis letzte eigene Buchung (0 an Tagen ohne eigene Buchung).</summary>
+        public double OwnSpanMin => HasOwnBookings ? OwnEndMin - OwnStartMin : 0;
+        /// <summary>Davon aus Aufrundung eines früheren Tages übertragen (bereits in <see cref="CarriedInMin"/> enthalten).</summary>
+        public double RoundingCarriedInMin { get; set; }
+        /// <summary>Aufrundung, die nicht mehr in die Anwesenheit passte und auf den nächsten Arbeitstag gelegt wurde.</summary>
+        public double RoundingCarriedOutMin { get; set; }
         /// <summary>Summe aller Buchungen inkl. Aufrundung (parallele Zeit zählt mehrfach).</summary>
         public double GrossMin { get; set; }
         /// <summary>Durch Aufrundung hinzugekommene Minuten (bereits in GrossMin enthalten).</summary>
@@ -117,7 +133,7 @@ namespace Zeitmanagement.Helpers
         /// <summary>Tatsächlich gemachte Pause (Lücken zwischen den Buchungen; nur auf angepassten Tagen gesetzt).</summary>
         public double TakenBreakMin { get; set; }
         /// <summary>Beginn und Ende des Tages wurden durch Übertrag oder Pausenergänzung angepasst.</summary>
-        public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5;
+        public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5 || RoundingCarriedOutMin > 0.5;
         public List<SapSegment> Segments { get; } = new List<SapSegment>();
         public List<SapSurplusSpan> SurplusSpans { get; } = new List<SapSurplusSpan>();
         public List<SapProjectResult> Projects { get; } = new List<SapProjectResult>();
@@ -128,6 +144,10 @@ namespace Zeitmanagement.Helpers
         public List<SapDayResult> Days { get; } = new List<SapDayResult>();
         public List<SapProjectResult> Projects { get; } = new List<SapProjectResult>();
         public double SpanMin => Days.Sum(d => d.SpanMin);
+        /// <summary>Tatsächlich gebuchte Arbeitszeit (erste bis letzte eigene Buchung je Tag), ohne Übertrag und Pausenergänzung.</summary>
+        public double OwnSpanMin => Days.Sum(d => d.OwnSpanMin);
+        /// <summary>Aufrundung, die wegen der Anwesenheit auf einen Folgetag gelegt wurde.</summary>
+        public double RoundingCarriedOutMin => Days.Sum(d => d.RoundingCarriedOutMin);
         public double GrossMin => Days.Sum(d => d.GrossMin);
         public double ExternalMin => Days.Sum(d => d.ExternalMin);
         public double InternalGrossMin => Days.Sum(d => d.InternalGrossMin);
@@ -183,6 +203,8 @@ namespace Zeitmanagement.Helpers
             public int Padding => EndMin - RealEndMin;
             public bool Carried;
             public DateTime? CarriedFrom;
+            /// <summary>Zeit stammt aus Aufrundung, die an einem früheren Tag nicht mehr in die Anwesenheit passte.</summary>
+            public bool FromRounding;
             public Entry Copy() { return (Entry)MemberwiseClone(); }
         }
 
@@ -211,6 +233,12 @@ namespace Zeitmanagement.Helpers
             public int TrailingBreakMin;
             public int RequiredBreakMin;
             public int TakenBreakMin;
+            public int RoundingCarriedInMin;
+            /// <summary>Wird vom Aufrufer nach der Verrechnung des Tages gefüllt: Aufrundung, die auf den nächsten Arbeitstag wandert.</summary>
+            public List<Entry> RoundingCarry = new List<Entry>();
+            public bool HasOwn;
+            public int OwnStartMin;
+            public int OwnEndMin;
         }
 
         /// <summary>Zusammenhängende belegte Zeitspannen (parallele Buchungen werden verschmolzen).</summary>
@@ -304,10 +332,14 @@ namespace Zeitmanagement.Helpers
         /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
         /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
         /// </summary>
-        private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
+        /// <remarks>
+        /// Lazy: Jeder Tag wird zurückgegeben, bevor der nächste geplant wird. Der Aufrufer verrechnet den Tag und legt
+        /// Aufrundung, die nicht in die Anwesenheit passt, in <see cref="DayPlan.RoundingCarry"/>; sie wird dann wie
+        /// übertragene Zeit auf den nächsten freien Arbeitstag gelegt.
+        /// </remarks>
+        private static IEnumerable<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
         {
-            var plans = new List<DayPlan>();
-            if (byDay.Count == 0) return plans;
+            if (byDay.Count == 0) yield break;
 
             var date = byDay.Keys.Min();
             var lastData = byDay.Keys.Max();
@@ -338,12 +370,23 @@ namespace Zeitmanagement.Helpers
                 if (own.Count == 0 && cin.Count == 0) { date = date.AddDays(1); continue; }
 
                 var plan = new DayPlan { Date = date };
-                plans.Add(plan);
+                if (own.Count > 0)
+                {
+                    plan.HasOwn = true;
+                    plan.OwnStartMin = own.Min(x => x.StartMin);
+                    plan.OwnEndMin = own.Max(x => x.RealEndMin);
+                }
                 int n0 = Coverage(own);
 
                 if (cin.Count == 0 && n0 <= MaxDayMinutes)
                 {
                     plan.Entries = own;
+                    yield return plan;
+                    if (plan.RoundingCarry.Count > 0)
+                    {
+                        carry = plan.RoundingCarry;
+                        carryDayStart = plan.Entries.Min(x => x.StartMin);
+                    }
                     date = date.AddDays(1);
                     continue;
                 }
@@ -386,14 +429,16 @@ namespace Zeitmanagement.Helpers
                     }
                     else plan.Entries = all;
                     plan.CarriedInMin = Coverage(plan.Entries.Where(e => e.Carried));
+                    plan.RoundingCarriedInMin = Coverage(plan.Entries.Where(e => e.Carried && e.FromRounding));
                     foreach (var f in plan.Entries.Where(e => e.Carried && e.CarriedFrom.HasValue).Select(e => e.CarriedFrom.Value).Distinct().OrderBy(x => x))
                         plan.CarriedInFrom.Add(f);
                 }
 
+                yield return plan;
+                carry = Append(carry, plan.RoundingCarry);
                 if (carry.Count > 0) carryDayStart = plan.Entries.Min(x => x.StartMin);
                 date = date.AddDays(1);
             }
-            return plans;
         }
 
         public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs)
@@ -429,145 +474,28 @@ namespace Zeitmanagement.Helpers
 
             DateTime? monthStart = month.HasValue ? new DateTime(month.Value.Year, month.Value.Month, 1) : (DateTime?)null;
             DateTime? monthEnd = monthStart.HasValue ? monthStart.Value.AddMonths(1).AddDays(-1) : (DateTime?)null;
-            var plans = PlanDays(byDay, monthEnd, isNonWorkingDay);
 
-            foreach (var plan in plans)
+            // PlanDays ist lazy: Es liest nach jedem Tag plan.RoundingCarry, das hier gefüllt wird.
+            foreach (var plan in PlanDays(byDay, monthEnd, isNonWorkingDay))
             {
-                if (monthStart.HasValue && plan.Date < monthStart.Value) continue;
-
-                var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
-                var day = new SapDayResult
+                bool inMonth = !monthStart.HasValue || plan.Date >= monthStart.Value;
+                double startPool = inMonth ? pool : 0; // Tage vor dem Monat dienen nur dem Übertrag, ihr Speicher zählt nicht
+                double endPool;
+                SapDayResult day;
+                while (true)
                 {
-                    Date = plan.Date,
-                    FirstStartMin = entries.Min(x => x.StartMin),
-                    LastEndMin = entries.Max(x => x.RealEndMin) + plan.TrailingBreakMin,
-                    DisplayEndMin = entries.Max(x => x.EndMin) + plan.TrailingBreakMin,
-                    PoolStartMin = pool,
-                    CarriedInMin = plan.CarriedInMin,
-                    CarriedOutMin = plan.CarriedOutMin,
-                    AddedBreakMin = plan.AddedBreakMin,
-                    AddedBreakStartMin = plan.AddedBreakStartMin,
-                    RequiredBreakMin = plan.RequiredBreakMin,
-                    TakenBreakMin = plan.TakenBreakMin
-                };
-                day.CarriedInFrom.AddRange(plan.CarriedInFrom);
-
-                // Spuren (Lanes) für die Darstellung parallel laufender Buchungen
-                var laneOf = new int[entries.Count];
-                var laneEnds = new List<int>();
-                for (int k = 0; k < entries.Count; k++)
-                {
-                    int lane = laneEnds.FindIndex(end => end <= entries[k].StartMin);
-                    if (lane < 0) { laneEnds.Add(0); lane = laneEnds.Count - 1; }
-                    laneEnds[lane] = entries[k].EndMin;
-                    laneOf[k] = lane;
+                    var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
+                    endPool = startPool;
+                    day = ComputeDay(plan, entries, ref endPool);
+                    if (!TrimRoundingExcess(plan, entries, day)) break;
                 }
-                day.LaneCount = laneEnds.Count;
+                day.RoundingCarriedOutMin = Coverage(plan.RoundingCarry);
 
-                var projects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
-                SapProjectResult ProjectOf(Entry e)
-                {
-                    if (!projects.TryGetValue(e.Project, out var p))
-                    {
-                        p = new SapProjectResult { Project = e.Project, IsExternal = e.IsExternal };
-                        projects[e.Project] = p;
-                    }
-                    return p;
-                }
-
-                foreach (var e in entries)
-                {
-                    double len = e.EndMin - e.StartMin;
-                    ProjectOf(e).GrossMin += len;
-                    ProjectOf(e).RoundedUpMin += e.Padding;
-                    day.RoundedUpMin += e.Padding;
-                    day.GrossMin += len;
-                    if (e.IsExternal) day.ExternalMin += len; else day.InternalGrossMin += len;
-                }
-
-                var bounds = entries.SelectMany(x => new[] { x.StartMin, x.EndMin }).Distinct().OrderBy(x => x).ToList();
-                for (int b = 0; b + 1 < bounds.Count; b++)
-                {
-                    int a = bounds[b], z = bounds[b + 1];
-                    double len = z - a;
-                    var active = new List<int>();
-                    for (int k = 0; k < entries.Count; k++)
-                        if (entries[k].StartMin <= a && entries[k].EndMin >= z) active.Add(k);
-                    if (active.Count == 0) continue; // Pause
-
-                    var ext = active.Where(k => entries[k].IsExternal).ToList();
-                    var inte = active.Where(k => !entries[k].IsExternal).ToList();
-
-                    foreach (var k in ext)
-                    {
-                        ProjectOf(entries[k]).BookedMin += len;
-                        AddSegment(day, entries[k], laneOf[k], a, z, SapSegmentKind.External);
-                    }
-
-                    if (ext.Count >= 1)
-                    {
-                        foreach (var k in inte)
-                        {
-                            ProjectOf(entries[k]).CoveredByExternalMin += len;
-                            day.CoveredByExternalMin += len;
-                            AddSegment(day, entries[k], laneOf[k], a, z, SapSegmentKind.InternalCoveredByExternal);
-                        }
-
-                        double surplus = (ext.Count - 1) * len;
-                        if (surplus > Eps)
-                        {
-                            pool += surplus;
-                            day.SurplusGeneratedMin += surplus;
-                            day.SurplusSpans.Add(new SapSurplusSpan { StartMin = a, EndMin = z, Minutes = surplus });
-                        }
-                    }
-                    else if (inte.Count >= 1)
-                    {
-                        if (inte.Count > 1)
-                        {
-                            // Nur das Projekt mit den wenigsten Tagesstunden bleibt, die anderen entfallen
-                            var keep = inte
-                                .OrderBy(k => projects[entries[k].Project].GrossMin)
-                                .ThenBy(k => entries[k].Project, StringComparer.CurrentCultureIgnoreCase)
-                                .First();
-                            foreach (var k in inte.Where(k => k != keep))
-                            {
-                                var dp = ProjectOf(entries[k]);
-                                dp.DiscardedMin += len;
-                                day.DiscardedMin += len;
-                                AddSegment(day, entries[k], laneOf[k], a, z, SapSegmentKind.InternalDiscarded);
-                            }
-                            inte = new List<int> { keep };
-                        }
-
-                        double demand = inte.Count * len;
-                        double absorbed = Math.Min(pool, demand);
-                        pool -= absorbed;
-                        double perEntry = absorbed / inte.Count;       // Minuten pro interner Buchung
-                        double split = a + perEntry;                    // Darstellung: erst verrechnet, dann gebucht
-
-                        foreach (var k in inte)
-                        {
-                            var p = ProjectOf(entries[k]);
-                            p.CoveredBySurplusMin += perEntry;
-                            p.BookedMin += len - perEntry;
-                            if (perEntry > Eps)
-                                AddSegment(day, entries[k], laneOf[k], a, split, SapSegmentKind.InternalCoveredBySurplus);
-                            if (len - perEntry > Eps)
-                                AddSegment(day, entries[k], laneOf[k], split, z, SapSegmentKind.InternalBooked);
-                        }
-                        day.CoveredBySurplusMin += absorbed;
-                        day.InternalBookedMin += demand - absorbed;
-                    }
-                }
-
-                day.PoolEndMin = pool;
-                day.Projects.AddRange(projects.Values
-                    .OrderByDescending(p => p.IsExternal)
-                    .ThenBy(p => p.Project, StringComparer.CurrentCultureIgnoreCase));
+                if (!inMonth) continue;
+                pool = endPool;
                 result.Days.Add(day);
 
-                foreach (var p in projects.Values)
+                foreach (var p in day.Projects)
                 {
                     if (!monthProjects.TryGetValue(p.Project, out var mp))
                     {
@@ -590,6 +518,206 @@ namespace Zeitmanagement.Helpers
             return result;
         }
 
+        /// <summary>Zusammenhängende Zeitspannen, die wirklich (ohne Aufrundung) gearbeitet wurden.</summary>
+        private static List<int[]> RealUnion(IEnumerable<Entry> entries)
+        {
+            var merged = new List<int[]>();
+            foreach (var e in entries.OrderBy(x => x.StartMin))
+            {
+                if (merged.Count > 0 && e.StartMin <= merged[merged.Count - 1][1])
+                    merged[merged.Count - 1][1] = Math.Max(merged[merged.Count - 1][1], e.RealEndMin);
+                else
+                    merged.Add(new[] { e.StartMin, e.RealEndMin });
+            }
+            return merged;
+        }
+
+        /// <summary>
+        /// Man kann an einem Tag nicht mehr buchen, als man anwesend war: Aufgerundete Zeit, die hinter die reale Arbeitszeit
+        /// (in Lücken oder hinter die letzte Buchung) ragt und im SAP tatsächlich gebucht werden müsste (extern oder nicht
+        /// durch den Speicher gedeckter interner Rest), wird abgeschnitten und in <see cref="DayPlan.RoundingCarry"/>
+        /// auf den nächsten Arbeitstag gelegt. Gedeckte Aufrundung (entfällt im SAP) bleibt dagegen am Tag.
+        /// </summary>
+        /// <returns>true, wenn etwas abgeschnitten wurde und der Tag neu berechnet werden muss.</returns>
+        private static bool TrimRoundingExcess(DayPlan plan, List<Entry> entries, SapDayResult day)
+        {
+            var real = RealUnion(entries);
+            var cutAt = new Dictionary<int, int>();
+            foreach (var seg in day.Segments)
+            {
+                if (!seg.IsRounding || (seg.Kind != SapSegmentKind.External && seg.Kind != SapSegmentKind.InternalBooked)) continue;
+                double t = seg.StartMin;
+                foreach (var u in real)
+                {
+                    if (u[1] <= t) continue;
+                    if (u[0] > t) break;
+                    t = u[1];
+                }
+                if (t >= seg.EndMin - Eps) continue; // liegt komplett innerhalb realer Arbeitszeit
+                int cut = (int)Math.Round(t);
+                if (!cutAt.TryGetValue(seg.EntryIndex, out var old) || cut < old) cutAt[seg.EntryIndex] = cut;
+            }
+            if (cutAt.Count == 0) return false;
+
+            foreach (var kv in cutAt)
+            {
+                var e = entries[kv.Key];
+                if (kv.Value >= e.EndMin) continue;
+                plan.RoundingCarry.Add(new Entry
+                {
+                    Project = e.Project,
+                    IsExternal = e.IsExternal,
+                    StartMin = kv.Value,
+                    EndMin = e.EndMin,
+                    RealEndMin = e.EndMin,
+                    Carried = true,
+                    CarriedFrom = plan.Date,
+                    FromRounding = true
+                });
+                e.EndMin = kv.Value;
+            }
+            return true;
+        }
+
+        /// <summary>Verrechnet einen Tag (Zerlegung in Abschnitte, Abdeckung, Überschuss-Speicher). <paramref name="pool"/> ist Ein- und Ausgabe.</summary>
+        private static SapDayResult ComputeDay(DayPlan plan, List<Entry> entries, ref double pool)
+        {
+            var day = new SapDayResult
+            {
+                Date = plan.Date,
+                FirstStartMin = entries.Min(x => x.StartMin),
+                LastEndMin = entries.Max(x => x.RealEndMin) + plan.TrailingBreakMin,
+                DisplayEndMin = entries.Max(x => x.EndMin) + plan.TrailingBreakMin,
+                HasOwnBookings = plan.HasOwn,
+                OwnStartMin = plan.OwnStartMin,
+                OwnEndMin = plan.OwnEndMin,
+                PoolStartMin = pool,
+                CarriedInMin = plan.CarriedInMin,
+                RoundingCarriedInMin = plan.RoundingCarriedInMin,
+                CarriedOutMin = plan.CarriedOutMin,
+                AddedBreakMin = plan.AddedBreakMin,
+                AddedBreakStartMin = plan.AddedBreakStartMin,
+                RequiredBreakMin = plan.RequiredBreakMin,
+                TakenBreakMin = plan.TakenBreakMin
+            };
+            day.CarriedInFrom.AddRange(plan.CarriedInFrom);
+
+            // Spuren (Lanes) für die Darstellung parallel laufender Buchungen
+            var laneOf = new int[entries.Count];
+            var laneEnds = new List<int>();
+            for (int k = 0; k < entries.Count; k++)
+            {
+                int lane = laneEnds.FindIndex(end => end <= entries[k].StartMin);
+                if (lane < 0) { laneEnds.Add(0); lane = laneEnds.Count - 1; }
+                laneEnds[lane] = entries[k].EndMin;
+                laneOf[k] = lane;
+            }
+            day.LaneCount = laneEnds.Count;
+
+            var projects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
+            SapProjectResult ProjectOf(Entry e)
+            {
+                if (!projects.TryGetValue(e.Project, out var p))
+                {
+                    p = new SapProjectResult { Project = e.Project, IsExternal = e.IsExternal };
+                    projects[e.Project] = p;
+                }
+                return p;
+            }
+
+            foreach (var e in entries)
+            {
+                double len = e.EndMin - e.StartMin;
+                ProjectOf(e).GrossMin += len;
+                ProjectOf(e).RoundedUpMin += e.Padding;
+                day.RoundedUpMin += e.Padding;
+                day.GrossMin += len;
+                if (e.IsExternal) day.ExternalMin += len; else day.InternalGrossMin += len;
+            }
+
+            var bounds = entries.SelectMany(x => new[] { x.StartMin, x.EndMin }).Distinct().OrderBy(x => x).ToList();
+            for (int b = 0; b + 1 < bounds.Count; b++)
+            {
+                int a = bounds[b], z = bounds[b + 1];
+                double len = z - a;
+                var active = new List<int>();
+                for (int k = 0; k < entries.Count; k++)
+                    if (entries[k].StartMin <= a && entries[k].EndMin >= z) active.Add(k);
+                if (active.Count == 0) continue; // Pause
+
+                var ext = active.Where(k => entries[k].IsExternal).ToList();
+                var inte = active.Where(k => !entries[k].IsExternal).ToList();
+
+                foreach (var k in ext)
+                {
+                    ProjectOf(entries[k]).BookedMin += len;
+                    AddSegment(day, entries[k], k, laneOf[k], a, z, SapSegmentKind.External);
+                }
+
+                if (ext.Count >= 1)
+                {
+                    foreach (var k in inte)
+                    {
+                        ProjectOf(entries[k]).CoveredByExternalMin += len;
+                        day.CoveredByExternalMin += len;
+                        AddSegment(day, entries[k], k, laneOf[k], a, z, SapSegmentKind.InternalCoveredByExternal);
+                    }
+
+                    double surplus = (ext.Count - 1) * len;
+                    if (surplus > Eps)
+                    {
+                        pool += surplus;
+                        day.SurplusGeneratedMin += surplus;
+                        day.SurplusSpans.Add(new SapSurplusSpan { StartMin = a, EndMin = z, Minutes = surplus });
+                    }
+                }
+                else if (inte.Count >= 1)
+                {
+                    if (inte.Count > 1)
+                    {
+                        // Nur das Projekt mit den wenigsten Tagesstunden bleibt, die anderen entfallen
+                        var keep = inte
+                            .OrderBy(k => projects[entries[k].Project].GrossMin)
+                            .ThenBy(k => entries[k].Project, StringComparer.CurrentCultureIgnoreCase)
+                            .First();
+                        foreach (var k in inte.Where(k => k != keep))
+                        {
+                            var dp = ProjectOf(entries[k]);
+                            dp.DiscardedMin += len;
+                            day.DiscardedMin += len;
+                            AddSegment(day, entries[k], k, laneOf[k], a, z, SapSegmentKind.InternalDiscarded);
+                        }
+                        inte = new List<int> { keep };
+                    }
+
+                    double demand = inte.Count * len;
+                    double absorbed = Math.Min(pool, demand);
+                    pool -= absorbed;
+                    double perEntry = absorbed / inte.Count;       // Minuten pro interner Buchung
+                    double split = a + perEntry;                    // Darstellung: erst verrechnet, dann gebucht
+
+                    foreach (var k in inte)
+                    {
+                        var p = ProjectOf(entries[k]);
+                        p.CoveredBySurplusMin += perEntry;
+                        p.BookedMin += len - perEntry;
+                        if (perEntry > Eps)
+                            AddSegment(day, entries[k], k, laneOf[k], a, split, SapSegmentKind.InternalCoveredBySurplus);
+                        if (len - perEntry > Eps)
+                            AddSegment(day, entries[k], k, laneOf[k], split, z, SapSegmentKind.InternalBooked);
+                    }
+                    day.CoveredBySurplusMin += absorbed;
+                    day.InternalBookedMin += demand - absorbed;
+                }
+            }
+
+            day.PoolEndMin = pool;
+            day.Projects.AddRange(projects.Values
+                .OrderByDescending(p => p.IsExternal)
+                .ThenBy(p => p.Project, StringComparer.CurrentCultureIgnoreCase));
+            return day;
+        }
+
         private static Entry ToEntry(SapBookingInput x)
         {
             int rounded = RoundingOptions.RoundUp(x.EndMin - x.StartMin, x.RoundingMinutes);
@@ -607,16 +735,18 @@ namespace Zeitmanagement.Helpers
         /// Erzeugt den Abschnitt; reicht er über das reale Ende der Buchung hinaus, wird er dort geteilt und der
         /// hintere Teil als Aufrundung (<see cref="SapSegment.IsRounding"/>) gekennzeichnet.
         /// </summary>
-        private static void AddSegment(SapDayResult day, Entry e, int lane, double start, double end, SapSegmentKind kind)
+        private static void AddSegment(SapDayResult day, Entry e, int index, int lane, double start, double end, SapSegmentKind kind)
         {
             int before = day.Segments.Count;
             AddSegmentCore(day, e, lane, start, end, kind);
-            if (e.Carried)
-                for (int i = before; i < day.Segments.Count; i++)
-                {
-                    day.Segments[i].IsCarried = true;
-                    day.Segments[i].CarriedFrom = e.CarriedFrom;
-                }
+            for (int i = before; i < day.Segments.Count; i++)
+            {
+                day.Segments[i].EntryIndex = index;
+                if (!e.Carried) continue;
+                day.Segments[i].IsCarried = true;
+                day.Segments[i].CarriedFrom = e.CarriedFrom;
+                day.Segments[i].CarriedIsRounding = e.FromRounding;
+            }
         }
 
         private static void AddSegmentCore(SapDayResult day, Entry e, int lane, double start, double end, SapSegmentKind kind)
