@@ -68,6 +68,11 @@
                     Width="140"
                     Margin="12,0,0,0"
                     SelectedDate="{Binding ReferenceDate}" />
+                <Button
+                    Margin="12,0,0,0"
+                    Command="{Binding ToggleOverviewCommand}"
+                    Content="{Binding OverviewToggleText}"
+                    ToolTip="Kennzahlen, Legende und Monatssumme über den Tagen ein- oder ausblenden" />
             </StackPanel>
 
             <StackPanel VerticalAlignment="Center">
@@ -90,6 +95,7 @@
             VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="28,0,28,24">
 
+              <StackPanel Visibility="{Binding ShowOverview, Converter={StaticResource BoolToVis}}">
                 <!--  Kennzahlen  -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
@@ -295,6 +301,8 @@
                         </ItemsControl>
                     </StackPanel>
                 </Border>
+
+              </StackPanel>
 
                 <!--  Tage  -->
                 <ItemsControl Margin="0,16,0,0" ItemsSource="{Binding Days}">

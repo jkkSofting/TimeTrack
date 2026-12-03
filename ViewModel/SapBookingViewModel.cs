@@ -82,6 +82,24 @@ namespace Zeitmanagement.ViewModel
         public ObservableCollection<SapProjectRowVM> MonthProjects { get; } = new ObservableCollection<SapProjectRowVM>();
 
         public DelegateCommand PreviousCommand { get; }
+        private bool _showOverview = Properties.Settings.Default.SapShowOverview;
+        /// <summary>Kennzahlen, Legende und Monatssumme über den Tageskarten; wird dauerhaft gemerkt.</summary>
+        public bool ShowOverview
+        {
+            get => _showOverview;
+            set
+            {
+                if (!SetProperty(ref _showOverview, value)) return;
+                Properties.Settings.Default.SapShowOverview = value;
+                Properties.Settings.Default.Save();
+                RaisePropertyChanged(nameof(OverviewToggleText));
+            }
+        }
+
+        public string OverviewToggleText => _showOverview ? "Übersicht ausblenden" : "Übersicht einblenden";
+
+        public DelegateCommand ToggleOverviewCommand { get; }
+
         public DelegateCommand NextCommand { get; }
         public DelegateCommand TodayCommand { get; }
 
@@ -97,6 +115,7 @@ namespace Zeitmanagement.ViewModel
             NextCommand = new DelegateCommand(_ => ReferenceDate = _month.AddMonths(1));
             TodayCommand = new DelegateCommand(_ => ReferenceDate = DateTime.Today);
 
+            ToggleOverviewCommand = new DelegateCommand(_ => ShowOverview = !ShowOverview);
             // Balkenfarben kommen aus dem Theme; erst neu zeichnen, wenn die Seite schon gezeigt wurde.
             ThemeManager.ThemeChanged += (s, e) =>
             {
