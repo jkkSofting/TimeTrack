@@ -457,6 +457,14 @@
                                                     Style="{StaticResource Text.Body}"
                                                     Text="Im SAP buchen" />
                                                 <TextBlock
+                                                    Margin="0,0,70,0"
+                                                    HorizontalAlignment="Right"
+                                                    FontWeight="SemiBold"
+                                                    Foreground="{DynamicResource Theme.Accent}"
+                                                    Style="{StaticResource Text.Body}"
+                                                    Text="✓ eingetragen"
+                                                    Visibility="{Binding AllBooked, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock
                                                     HorizontalAlignment="Right"
                                                     FontWeight="Bold"
                                                     Style="{StaticResource Text.Body}"
@@ -468,6 +476,7 @@
                                                         <Grid Margin="0,3">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="Auto" />
                                                             </Grid.ColumnDefinitions>
                                                             <StackPanel>
@@ -520,6 +529,12 @@
                                                                     Foreground="{DynamicResource Theme.Text}"
                                                                     Text="{Binding BookedText}" />
                                                             </Button>
+                                                            <CheckBox
+                                                                Grid.Column="2"
+                                                                Margin="10,0,0,0"
+                                                                VerticalAlignment="Center"
+                                                                IsChecked="{Binding IsBooked}"
+                                                                ToolTip="Im SAP schon eingetragen" />
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>

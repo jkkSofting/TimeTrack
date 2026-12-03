@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
@@ -81,7 +82,6 @@ namespace Zeitmanagement.ViewModel
         public ObservableCollection<SapKpiVM> Kpis { get; } = new ObservableCollection<SapKpiVM>();
         public ObservableCollection<SapProjectRowVM> MonthProjects { get; } = new ObservableCollection<SapProjectRowVM>();
 
-        public DelegateCommand PreviousCommand { get; }
         private bool _showOverview = Properties.Settings.Default.SapShowOverview;
         /// <summary>Kennzahlen, Legende und Monatssumme über den Tageskarten; wird dauerhaft gemerkt.</summary>
         public bool ShowOverview
@@ -100,6 +100,7 @@ namespace Zeitmanagement.ViewModel
 
         public DelegateCommand ToggleOverviewCommand { get; }
 
+        public DelegateCommand PreviousCommand { get; }
         public DelegateCommand NextCommand { get; }
         public DelegateCommand TodayCommand { get; }
 
@@ -114,8 +115,8 @@ namespace Zeitmanagement.ViewModel
             PreviousCommand = new DelegateCommand(_ => ReferenceDate = _month.AddMonths(-1));
             NextCommand = new DelegateCommand(_ => ReferenceDate = _month.AddMonths(1));
             TodayCommand = new DelegateCommand(_ => ReferenceDate = DateTime.Today);
-
             ToggleOverviewCommand = new DelegateCommand(_ => ShowOverview = !ShowOverview);
+
             // Balkenfarben kommen aus dem Theme; erst neu zeichnen, wenn die Seite schon gezeigt wurde.
             ThemeManager.ThemeChanged += (s, e) =>
             {
@@ -159,8 +160,10 @@ namespace Zeitmanagement.ViewModel
             HasDays = result.Days.Count > 0;
             NoExternalProjects = HasDays && result.Projects.All(p => !p.IsExternal);
 
-            BuildKpis(result, last);
+            _booked = db.GetSapBooked(first, last);
+
             BuildDays(result);
+            BuildKpis(result, last);
 
             MonthProjects.Clear();
             foreach (var row in ToKtrRows(result.Projects))
@@ -188,6 +191,9 @@ namespace Zeitmanagement.ViewModel
                 Kpis.Add(new SapKpiVM("Verworfen", Fmt(r.DiscardedMin), "intern, parallel zu internem Projekt mit weniger Stunden: zählt nicht", DiscardedBrush));
             Kpis.Add(new SapKpiVM("Intern im SAP buchen", Fmt(r.InternalBookedMin), "Rest der internen Zeit", InternalBookedBrush));
             Kpis.Add(new SapKpiVM("Im SAP gesamt", Fmt(r.SapTotalMin), "extern + interner Rest", TextBrush));
+            int bookedMin = Days.SelectMany(d => d.Projects).Where(p => p.IsBooked).Sum(p => p.Minutes);
+            int totalMin = Days.SelectMany(d => d.Projects).Sum(p => p.Minutes);
+            Kpis.Add(new SapKpiVM("Schon eingetragen", $"{Fmt(bookedMin)} / {Fmt(totalMin)}", "im SAP abgehakt, von den zu buchenden Stunden", TextBrush));
             Kpis.Add(new SapKpiVM(monthOpen ? "Überschuss offen" : "Überstunden", Fmt(r.LeftoverMin),
                 monthOpen ? "noch verrechenbar bis Monatsende" : "nicht mehr verrechenbar", SurplusBrush));
 
@@ -285,7 +291,15 @@ namespace Zeitmanagement.ViewModel
                 }
 
                 foreach (var row in ToKtrRows(d.Projects))
+                {
+                    row.Date = d.Date;
+                    row.Minutes = (int)Math.Round(d.Projects.Where(p => KtrOf(p.Project) == row.Name && p.IsExternal == row.IsExternal).Sum(p => p.BookedMin));
+                    // Nur abgehakt, wenn sich die Zeit seither nicht geändert hat
+                    row.SetBookedSilently(_booked.TryGetValue(Tuple.Create(d.Date, row.Name, row.IsExternal), out var m) && m == row.Minutes);
+                    row.BookedChanged = OnBookedChanged;
                     vm.Projects.Add(row);
+                }
+                vm.UpdateBooked();
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
                 if (d.CarriedInMin > 0.5)
@@ -330,16 +344,48 @@ namespace Zeitmanagement.ViewModel
             return "↷ " + string.Join(", ", parts);
         }
 
+        private Dictionary<Tuple<DateTime, string, bool>, int> _booked = new Dictionary<Tuple<DateTime, string, bool>, int>();
+
+        /// <summary>Speichert das Abhaken einer Zeile und aktualisiert Tageskarte und Kennzahl.</summary>
+        private void OnBookedChanged(SapProjectRowVM row)
+        {
+            try
+            {
+                MainViewModel.DbInstance.SetSapBooked(row.Date, row.Name, row.IsExternal, row.IsBooked ? row.Minutes : -1);
+            }
+            catch (Exception)
+            {
+                // Speichern fehlgeschlagen: Anzeige zurücksetzen, damit sie nicht etwas anderes behauptet als die Datenbank.
+                Refresh();
+                return;
+            }
+            foreach (var day in Days.Where(d => d.Date == row.Date))
+                day.UpdateBooked();
+            int bookedMin = Days.SelectMany(d => d.Projects).Where(p => p.IsBooked).Sum(p => p.Minutes);
+            int totalMin = Days.SelectMany(d => d.Projects).Sum(p => p.Minutes);
+            var kpi = Kpis.FirstOrDefault(k => k.Title == "Schon eingetragen");
+            if (kpi != null)
+            {
+                int i = Kpis.IndexOf(kpi);
+                Kpis[i] = new SapKpiVM(kpi.Title, $"{Fmt(bookedMin)} / {Fmt(totalMin)}", kpi.Hint, kpi.Accent);
+            }
+        }
+
         private readonly Dictionary<string, string> _projectToKtr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _projectRounding = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Fasst Projekte mit gleichem Kostenträger (und gleichem Typ) zu einer Zeile zusammen.</summary>
+        private string KtrOf(string project)
+        {
+            return _projectToKtr.TryGetValue(project, out var k) && !string.IsNullOrWhiteSpace(k) ? k : "—";
+        }
+
         private IEnumerable<SapProjectRowVM> ToKtrRows(IEnumerable<SapProjectResult> projects)
         {
             return projects
                 .GroupBy(p => new
                 {
-                    Ktr = _projectToKtr.TryGetValue(p.Project, out var k) && !string.IsNullOrWhiteSpace(k) ? k : "—",
+                    Ktr = KtrOf(p.Project),
                     p.IsExternal
                 })
                 .Select(g => ToRow(new SapProjectResult
@@ -366,6 +412,7 @@ namespace Zeitmanagement.ViewModel
             return new SapProjectRowVM
             {
                 Name = p.Project,
+                IsExternal = p.IsExternal,
                 TypeText = p.IsExternal ? "extern" : "intern",
                 TypeBrush = p.IsExternal ? ExternalBrush : InternalBookedBrush,
                 GrossText = Fmt(p.GrossMin),
@@ -460,6 +507,33 @@ namespace Zeitmanagement.ViewModel
         }
 
         public string Name { get; set; }
+        public bool IsExternal { get; set; }
+        /// <summary>Tag der Zeile (nur in den Tageskarten gesetzt).</summary>
+        public DateTime Date { get; set; }
+        /// <summary>Zu buchende Minuten, auf ganze Minuten gerundet.</summary>
+        public int Minutes { get; set; }
+        /// <summary>Wird aufgerufen, wenn der Nutzer die Zeile ab- oder wieder abhakt; null in der Monatssumme.</summary>
+        public Action<SapProjectRowVM> BookedChanged { get; set; }
+        public bool CanCheck => BookedChanged != null;
+
+        private bool _isBooked;
+        /// <summary>Im SAP schon eingetragen (vom Nutzer abgehakt).</summary>
+        public bool IsBooked
+        {
+            get => _isBooked;
+            set
+            {
+                if (SetProperty(ref _isBooked, value))
+                    BookedChanged?.Invoke(this);
+            }
+        }
+
+        public void SetBookedSilently(bool value)
+        {
+            _isBooked = value;
+            RaisePropertyChanged(nameof(IsBooked));
+        }
+
         public string TypeText { get; set; }
         public Brush TypeBrush { get; set; }
         public string GrossText { get; set; }
@@ -543,7 +617,7 @@ namespace Zeitmanagement.ViewModel
         }
     }
 
-    internal sealed class SapDayVM
+    internal sealed class SapDayVM : BindableBase
     {
         public string DateLabel { get; set; }
         public DateTime Date { get; set; }
@@ -567,5 +641,14 @@ namespace Zeitmanagement.ViewModel
         public ObservableCollection<SapRectVM> Rects { get; } = new ObservableCollection<SapRectVM>();
         public ObservableCollection<SapLineVM> Lines { get; } = new ObservableCollection<SapLineVM>();
         public ObservableCollection<SapProjectRowVM> Projects { get; } = new ObservableCollection<SapProjectRowVM>();
+
+        private bool _allBooked;
+        /// <summary>True, wenn der Tag Zeilen hat und alle im SAP eingetragen sind.</summary>
+        public bool AllBooked { get => _allBooked; private set => SetProperty(ref _allBooked, value); }
+
+        public void UpdateBooked()
+        {
+            AllBooked = Projects.Count > 0 && Projects.All(p => p.IsBooked);
+        }
     }
 }

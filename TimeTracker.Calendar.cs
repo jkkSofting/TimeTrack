@@ -24,6 +24,56 @@ public sealed partial class TimeTracker
             notiz TEXT NULL
         );";
         cmd.ExecuteNonQuery();
+
+        // Abhaken in der SAP-Verrechnung: je Tag und Kostenträger die Minuten, die als eingetragen markiert wurden.
+        cmd.CommandText = @"
+        CREATE TABLE IF NOT EXISTS sap_booked(
+            datum   TEXT    NOT NULL,   -- yyyy-MM-dd
+            ktr     TEXT    NOT NULL,   -- Kostenträger-Zeile wie angezeigt
+            extern  INTEGER NOT NULL,
+            minuten INTEGER NOT NULL,   -- zum Zeitpunkt des Abhakens; weicht die Berechnung später ab, gilt die Zeile als offen
+            PRIMARY KEY (datum, ktr, extern)
+        );";
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Als im SAP eingetragen markierte Zeilen eines Zeitraums: (Datum, Kostenträger, extern) → Minuten.</summary>
+    internal Dictionary<Tuple<DateTime, string, bool>, int> GetSapBooked(DateTime from, DateTime to)
+    {
+        var map = new Dictionary<Tuple<DateTime, string, bool>, int>();
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT datum, ktr, extern, minuten FROM sap_booked WHERE datum >= @a AND datum <= @b;";
+            cmd.Parameters.AddWithValue("@a", from.Date.ToString(DateFormat, CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("@b", to.Date.ToString(DateFormat, CultureInfo.InvariantCulture));
+            using (var r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                {
+                    DateTime d;
+                    if (!DateTime.TryParseExact(r.GetString(0), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) continue;
+                    map[Tuple.Create(d, r.GetString(1), r.GetInt64(2) != 0)] = (int)r.GetInt64(3);
+                }
+            }
+        }
+        return map;
+    }
+
+    /// <summary>Markiert eine Zeile als eingetragen (<paramref name="minutes"/> ≥ 0) oder hebt die Markierung auf (negativ).</summary>
+    internal void SetSapBooked(DateTime date, string ktr, bool external, int minutes)
+    {
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText = minutes < 0
+                ? "DELETE FROM sap_booked WHERE datum = @d AND ktr = @k AND extern = @e;"
+                : @"INSERT INTO sap_booked (datum, ktr, extern, minuten) VALUES (@d, @k, @e, @m)
+                    ON CONFLICT(datum, ktr, extern) DO UPDATE SET minuten = excluded.minuten;";
+            cmd.Parameters.AddWithValue("@d", date.Date.ToString(DateFormat, CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("@k", ktr ?? string.Empty);
+            cmd.Parameters.AddWithValue("@e", external ? 1 : 0);
+            if (minutes >= 0) cmd.Parameters.AddWithValue("@m", minutes);
+            cmd.ExecuteNonQuery();
+        }
     }
 
     /// <summary>Kürzel des eingestellten Bundeslands; leer = nur bundesweite Feiertage.</summary>
