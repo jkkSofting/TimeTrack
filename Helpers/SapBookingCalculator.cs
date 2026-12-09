@@ -94,7 +94,10 @@ namespace Zeitmanagement.Helpers
         public int DisplayEndMin { get; set; }
         /// <summary>Arbeitszeit: erste Buchung bis Ende letzte Buchung (real, ohne Aufrundung).</summary>
         public double SpanMin => LastEndMin - FirstStartMin;
-        /// <summary>true, wenn der Tag eigene Buchungen hat (sonst besteht er nur aus übertragener Zeit).</summary>
+        /// <summary>
+        /// true, wenn der Tag eigene Buchungen hat. Übertragene Zeit kommt nur auf Tage mit eigenen Buchungen; es entstehen
+        /// keine Tage, die nur aus übertragener Zeit bestehen, der Wert ist daher immer true.
+        /// </summary>
         public bool HasOwnBookings { get; set; }
         /// <summary>Erste eigene Buchung des Tages, wie gebucht (Minuten seit 00:00).</summary>
         public int OwnStartMin { get; set; }
@@ -125,8 +128,9 @@ namespace Zeitmanagement.Helpers
         public double CoveredBySurplusMin { get; set; }
         public double SurplusGeneratedMin { get; set; }
         /// <summary>
-        /// Überschuss dieses Tages, der noch am selben Tag abgebaut wurde, indem der Tag im SAP verlängert wurde
-        /// (wie bei der Aufrundung; höchstens bis 10 h Arbeit, die nötige Pause wird ergänzt). Er verlässt den Speicher
+        /// Überschuss, der abgebaut wurde, indem der Tag im SAP verlängert wurde (wie bei der Aufrundung; höchstens bis
+        /// 10 h Arbeit, die nötige Pause wird ergänzt). Es ist der Überschuss dieses Tages und der von früheren Tagen, der dort
+        /// nicht mehr hineinpasste und bis hierher weitergetragen wurde (<see cref="PoolStartMin"/>). Er verlässt den Speicher
         /// (<see cref="PoolEndMin"/>) und zählt nicht als Überstunden; <see cref="SurplusGeneratedMin"/> bleibt unverändert.
         /// </summary>
         public double SurplusExtendedMin { get; set; }
@@ -182,7 +186,7 @@ namespace Zeitmanagement.Helpers
         public double CoveredByExternalMin => Days.Sum(d => d.CoveredByExternalMin);
         public double CoveredBySurplusMin => Days.Sum(d => d.CoveredBySurplusMin);
         public double SurplusGeneratedMin => Days.Sum(d => d.SurplusGeneratedMin);
-        /// <summary>Überschuss, der am selben Tag durch Verlängerung des Tages abgebaut wurde (zählt nicht als Überstunden).</summary>
+        /// <summary>Überschuss, der durch Verlängerung der Tage abgebaut wurde, am selben oder dem nächsten Tag mit Buchungen (zählt nicht als Überstunden).</summary>
         public double SurplusExtendedMin => Days.Sum(d => d.SurplusExtendedMin);
         public double DiscardedMin => Days.Sum(d => d.DiscardedMin);
         /// <summary>Durch Aufrundung hinzugekommene Minuten (bereits in GrossMin enthalten).</summary>
@@ -237,9 +241,6 @@ namespace Zeitmanagement.Helpers
 
         /// <summary>Höchste Arbeitszeit eines Tages in Minuten; alles darüber wird auf den nächsten Tag gerechnet.</summary>
         public const int MaxDayMinutes = 600;
-
-        /// <summary>So viele Tage hinter der letzten Buchung wird höchstens nach einem Arbeitstag für den Übertrag gesucht.</summary>
-        private const int MaxCarryDays = 120;
 
         /// <summary>Gesetzlich nötige Pause: über 9 h 45 min, über 6 h 30 min, sonst keine.</summary>
         public static int RequiredBreakMinutes(int workMinutes)
@@ -355,71 +356,52 @@ namespace Zeitmanagement.Helpers
 
         /// <summary>
         /// Wendet die Tagesgrenze an: Arbeitet man an einem Tag mehr als <see cref="MaxDayMinutes"/>, wird alles danach auf
-        /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
+        /// den nächsten Tag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
         /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
         /// Buchungen an Samstag, Sonntag, Feiertagen und Urlaubstagen werden nicht dort verrechnet: Sie gelten als übertragene
-        /// Zeit, warten auf den nächsten möglichen Arbeitstag und werden dort wie jeder Übertrag eingerechnet (inklusive
-        /// Tagesgrenze und Pause); reicht der Tag nicht, wandert der Rest weiter.
+        /// Zeit und werden wie jeder Übertrag eingerechnet (inklusive Tagesgrenze und Pause).
+        /// Übertragene Zeit kommt nur auf Tage, an denen eigene Buchungen vorliegen (und die kein Wochenende, Feiertag oder
+        /// Urlaub sind): Sie wartet auf den nächsten solchen Tag, und reicht der Tag nicht (ist er schon bei 10 Stunden voll),
+        /// wandert der Rest wieder zum nächsten. Es entstehen keine Tage, die nur aus übertragener Zeit bestehen; Zeit, hinter
+        /// der kein solcher Tag mehr kommt, bleibt unverrechnet.
         /// </summary>
         private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
         {
             var plans = new List<DayPlan>();
-            if (byDay.Count == 0) return plans;
+            var pending = new List<Entry>(); // Übertrag, der auf den nächsten Tag mit eigenen Buchungen wartet
 
-            var date = byDay.Keys.Min();
-            var lastData = byDay.Keys.Max();
-            var carry = new List<Entry>();
-            int carryDayStart = 0; // Tagesbeginn des Tages, von dem der Übertrag stammt
-
-            var held = new List<Entry>(); // Übertrag, der über ein Wochenende wartet
-            while (date <= lastData || carry.Count > 0 || held.Count > 0)
+            foreach (var date in byDay.Keys.OrderBy(d => d))
             {
                 if (lastAllowedDay.HasValue && date > lastAllowedDay.Value) break;
-                if (date > lastData.AddDays(MaxCarryDays)) break; // Schutz, falls (fast) jeder Tag gesperrt ist
+                var own = byDay[date];
 
-                // Samstag, Sonntag, Feiertage und Urlaub sind keine Verrechnungstage.
+                // Samstag, Sonntag, Feiertage und Urlaub sind keine Verrechnungstage: Die Buchungen wandern wie übertragene Zeit
+                // (in ihrer Reihenfolge, nach dem, was schon wartet) zum nächsten Tag mit eigenen Buchungen.
                 bool blocked = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday
                                || (isNonWorkingDay != null && isNonWorkingDay(date));
-
-                // Auf solche Tage wird nichts übertragen: der Übertrag wartet bis zum nächsten freien Arbeitstag.
-                if (carry.Count > 0 || held.Count > 0)
-                {
-                    var combined = Append(held, carry);
-                    if (blocked) { held = combined; carry = new List<Entry>(); }
-                    else { carry = combined; held = new List<Entry>(); }
-                }
-
-                List<Entry> own;
-                if (!byDay.TryGetValue(date, out own)) own = new List<Entry>();
-
-                // An solchen Tagen wird auch nichts verrechnet: Die Buchungen wandern wie übertragene Zeit (in ihrer Reihenfolge,
-                // nach dem, was schon wartet) zum nächsten möglichen Arbeitstag und wirken dort auf Beginn, Ende und Pause des Tages.
-                if (own.Count > 0 && blocked)
+                if (blocked)
                 {
                     var moved = own.Select(e => { var c = e.Copy(); c.Carried = true; c.CarriedFrom = e.CarriedFrom ?? date; return c; }).ToList();
-                    if (held.Count == 0) carryDayStart = moved.Min(x => x.StartMin); // Tagesbeginn des Quelltags, falls der Zielarbeitstag sonst leer ist
-                    held = Append(held, moved);
-                    own = new List<Entry>();
+                    pending = Append(pending, moved);
+                    continue;
                 }
-                var cin = carry;
-                carry = new List<Entry>();
 
-                if (own.Count == 0 && cin.Count == 0) { date = date.AddDays(1); continue; }
+                var cin = pending;
+                pending = new List<Entry>();
 
-                var plan = new DayPlan { Date = date };
-                plans.Add(plan);
-                if (own.Count > 0)
+                var plan = new DayPlan
                 {
-                    plan.HasOwn = true;
-                    plan.OwnStartMin = own.Min(x => x.StartMin);
-                    plan.OwnEndMin = own.Max(x => x.RealEndMin);
-                }
+                    Date = date,
+                    HasOwn = true,
+                    OwnStartMin = own.Min(x => x.StartMin),
+                    OwnEndMin = own.Max(x => x.RealEndMin)
+                };
+                plans.Add(plan);
                 int n0 = Coverage(own);
 
                 if (cin.Count == 0 && n0 <= MaxDayMinutes)
                 {
                     plan.Entries = own;
-                    date = date.AddDays(1);
                     continue;
                 }
 
@@ -440,7 +422,7 @@ namespace Zeitmanagement.Helpers
                         int anchor = remainder.Max(x => x.EndMin);
                         remainder.AddRange(Shift(cin, anchor - cin.Min(x => x.StartMin)));
                     }
-                    carry = remainder;
+                    pending = remainder;
                 }
                 else
                 {
@@ -449,8 +431,8 @@ namespace Zeitmanagement.Helpers
                     plan.BreakHandled = true;
                     plan.TakenBreakMin = Gaps(own);
                     plan.RequiredBreakMin = RequiredBreakMinutes(netFinal);
-                    int b = own.Count == 0 ? 0 : Math.Max(0, plan.RequiredBreakMin - plan.TakenBreakMin);
-                    int lastEnd = own.Count > 0 ? own.Max(x => x.EndMin) : carryDayStart;
+                    int b = Math.Max(0, plan.RequiredBreakMin - plan.TakenBreakMin);
+                    int lastEnd = own.Max(x => x.EndMin);
                     plan.AddedBreakMin = b;
                     plan.AddedBreakStartMin = lastEnd;
                     var all = new List<Entry>(own);
@@ -459,16 +441,16 @@ namespace Zeitmanagement.Helpers
                     {
                         plan.Entries = SplitAt(all, CutPoint(all, MaxDayMinutes), date, out remainder);
                         plan.CarriedOutMin = Coverage(remainder);
-                        carry = remainder;
+                        pending = remainder;
+                        // Füllen die eigenen Buchungen den Tag schon aus (genau 10 h), kommt von der übertragenen Zeit nichts mehr
+                        // hinein: Alles wandert weiter, und die nötige Pause steht hinter dem Tagesende.
+                        if (b > 0 && plan.Entries.Max(x => x.EndMin) <= lastEnd) plan.TrailingBreakMin = b;
                     }
                     else plan.Entries = all;
                     plan.CarriedInMin = Coverage(plan.Entries.Where(e => e.Carried));
                     foreach (var f in plan.Entries.Where(e => e.Carried && e.CarriedFrom.HasValue).Select(e => e.CarriedFrom.Value).Distinct().OrderBy(x => x))
                         plan.CarriedInFrom.Add(f);
                 }
-
-                if (carry.Count > 0) carryDayStart = plan.Entries.Min(x => x.StartMin);
-                date = date.AddDays(1);
             }
             return plans;
         }
@@ -560,10 +542,11 @@ namespace Zeitmanagement.Helpers
         /// werden müsste (extern oder nicht durch den Speicher gedeckter interner Rest), verlängert den Tag
         /// (<see cref="SapDayResult.RoundingExtendedMin"/>). Die Tagesgrenze (Übertrag auf den Folgetag) wurde bereits mit der
         /// aufgerundeten Zeit angewendet; gedeckte Aufrundung verlängert den Tag nicht.
-        /// <para>Ebenso wird der Überschuss, der an diesem Tag entstanden ist und nach der Verrechnung mit interner Zeit noch im
-        /// Speicher liegt, am selben Tag abgebaut: Der Tag wird um ihn verlängert (<see cref="SapDayResult.SurplusExtendedMin"/>),
-        /// soweit der Tag danach nicht mehr als <see cref="MaxDayMinutes"/> Arbeit hat. Was nicht mehr hineinpasst, bleibt im
-        /// Speicher. Älterer Überschuss aus Vortagen wird nicht abgebaut, sondern wirkt weiter auf spätere interne Zeit.</para>
+        /// <para>Ebenso wird der Überschuss, der nach der Verrechnung mit interner Zeit noch im Speicher liegt, abgebaut: Der Tag
+        /// wird um ihn verlängert (<see cref="SapDayResult.SurplusExtendedMin"/>), soweit der Tag danach nicht mehr als
+        /// <see cref="MaxDayMinutes"/> Arbeit hat. Was nicht mehr hineinpasst (der Tag hat schon 10 h), bleibt im Speicher und
+        /// wird einen Tag weitergetragen: Der nächste Tag mit eigenen Buchungen verrechnet ihn zuerst mit freier interner Zeit und
+        /// verlängert sich um den Rest.</para>
         /// Ist der Tag dadurch länger als die gemachte Pause erlaubt, wird die nötige Pause ergänzt (wie auf Tagen mit Übertrag).
         /// </summary>
         private static void ExtendDay(DayPlan plan, List<Entry> entries, SapDayResult day, ref double pool)
@@ -646,13 +629,15 @@ namespace Zeitmanagement.Helpers
         }
 
         /// <summary>
-        /// Wie viele Minuten Überschuss dieses Tages durch Verlängerung des Tages abgebaut werden: der an diesem Tag entstandene
-        /// Überschuss, soweit er nach der Verrechnung noch im Speicher ist (älterer Überschuss wird zuerst verrechnet), begrenzt
-        /// durch die Arbeitszeit, die der Tag bis zur Tagesgrenze noch aufnimmt (die Pause zählt nicht mit).
+        /// Wie viele Minuten Überschuss durch Verlängerung des Tages abgebaut werden: der Überschuss, der nach der Verrechnung mit
+        /// interner Zeit noch im Speicher ist, begrenzt durch die Arbeitszeit, die der Tag bis zur Tagesgrenze noch aufnimmt (die
+        /// Pause zählt nicht mit). Das ist der Überschuss dieses Tages und der, der an einem früheren Tag nicht mehr hineinpasste
+        /// (der Tag war mit 10 h schon voll): Er wird zum nächsten Tag mit eigenen Buchungen weitergetragen. Der Speicher ist nach
+        /// jedem Tag, der noch Platz hatte, leer; was darin liegt, ist also immer solcher weitergetragener Überschuss.
         /// </summary>
         private static int SurplusExtension(List<Entry> entries, SapDayResult day, double pool)
         {
-            double open = Math.Min(day.SurplusGeneratedMin, pool);
+            double open = pool;
             if (open < 1 - Eps) return 0;
             int room = MaxDayMinutes - Coverage(entries);
             if (room <= 0) return 0;
