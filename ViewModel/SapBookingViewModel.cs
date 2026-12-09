@@ -25,10 +25,11 @@ namespace Zeitmanagement.ViewModel
         private const double SurplusTrackHeight = 8.0;
 
         /// <summary>
-        /// So viele Tage vor dem Monat werden mitgelesen, damit Zeit, die über die Tagesgrenze von 10 Stunden
-        /// hinaus aus dem Vormonat übertragen wird, auch am Monatsanfang richtig ankommt.
+        /// So viele Tage vor dem Monat werden mitgelesen, damit Zeit, die aus dem Vormonat übertragen wird (über die
+        /// Tagesgrenze von 10 Stunden hinaus oder von Wochenenden, Feiertagen und Urlaub), auch am Monatsanfang richtig
+        /// ankommt. Fünf Wochen decken auch längeren Urlaub um den Monatswechsel ab.
         /// </summary>
-        internal const int CarryLookbackDays = 7;
+        internal const int CarryLookbackDays = 35;
 
         // Farben aus der Kategoriepalette des aktuellen Themes; die Legende der View nutzt
         // dieselben Schlüssel (Theme.Data0..4, Theme.DataNeutral).
@@ -151,7 +152,8 @@ namespace Zeitmanagement.ViewModel
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
 
-            var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay);
+            _isNonWorkingDay = db.GetWorkCalendar().IsNonWorkingDay;
+            var result = SapBookingCalculator.Calculate(inputs, _month, _isNonWorkingDay);
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
@@ -261,7 +263,7 @@ namespace Zeitmanagement.ViewModel
                         Height = LaneHeight - 2,
                         Brush = seg.IsRounding ? RoundedBrush : BrushOf(seg.Kind),
                         ToolTip = seg.IsCarried && !seg.IsRounding
-                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({(seg.CarriedFrom.HasValue && IsWeekend(seg.CarriedFrom.Value) ? "Wochenende" : "über 10 h")})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({(seg.CarriedFrom.HasValue ? CarryReasonShort(seg.CarriedFrom.Value) : "über 10 h")})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
                               (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
@@ -368,17 +370,29 @@ namespace Zeitmanagement.ViewModel
             return "↷ " + string.Join(", ", parts);
         }
 
+        private Func<DateTime, bool> _isNonWorkingDay = d => false;
+
         private static bool IsWeekend(DateTime day)
         {
             return day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
         }
 
-        /// <summary>Warum Zeit auf einen Tag übertragen wurde: Wochenende (dort wird nichts verrechnet) oder Tagesgrenze.</summary>
-        private static string CarryReasonOf(IReadOnlyCollection<DateTime> from)
+        /// <summary>Warum Zeit von diesem Tag stammt, der sie nicht selbst verrechnet hat (kurz, für Tooltips).</summary>
+        private string CarryReasonShort(DateTime day)
         {
-            bool weekend = from.Any(IsWeekend), limit = from.Any(f => !IsWeekend(f));
-            if (weekend && limit) return "Wochenende oder dort mehr als 10 h gearbeitet";
-            return weekend ? "Wochenende: dort wird nichts verrechnet" : "dort mehr als 10 h gearbeitet";
+            return IsWeekend(day) ? "Wochenende" : _isNonWorkingDay(day) ? "Feiertag oder Urlaub" : "über 10 h";
+        }
+
+        /// <summary>Warum Zeit auf einen Tag übertragen wurde: Wochenende, Feiertag oder Urlaub (dort wird nichts verrechnet) oder Tagesgrenze.</summary>
+        private string CarryReasonOf(IReadOnlyCollection<DateTime> from)
+        {
+            var free = new List<string>();
+            if (from.Any(IsWeekend)) free.Add("Wochenende");
+            if (from.Any(f => !IsWeekend(f) && _isNonWorkingDay(f))) free.Add("Feiertag oder Urlaub");
+            var texts = new List<string>();
+            if (free.Count > 0) texts.Add(string.Join(" / ", free) + ": dort wird nichts verrechnet");
+            if (from.Any(f => !IsWeekend(f) && !_isNonWorkingDay(f))) texts.Add("dort mehr als 10 h gearbeitet");
+            return string.Join("; ", texts);
         }
 
         private Dictionary<Tuple<DateTime, string, bool>, int> _booked = new Dictionary<Tuple<DateTime, string, bool>, int>();
