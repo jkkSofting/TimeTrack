@@ -733,6 +733,8 @@ namespace Zeitmanagement.ViewModel
             sb.Append($"Im SAP länger als gebucht\n{FormatClock(ownEnd)} → {FormatClock(sapEnd)} · +{extDuration}");
             if (d.RoundingExtendedMin > 0.5)
                 sb.Append($"\nAufrundung: +{(int)Math.Round(d.RoundingExtendedMin)} min (im SAP zu buchen)");
+            if (d.SurplusExtendedMin > 0.5)
+                sb.Append($"\nÜberschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min (parallele externe Projekte)");
             if (d.AddedBreakMin > 0.5)
                 sb.Append($"\nPause ergänzt: +{(int)Math.Round(d.AddedBreakMin)} min");
             if (d.CarriedInMin > 0.5)
@@ -1021,7 +1023,7 @@ namespace Zeitmanagement.ViewModel
             double capBottomY = lowestY + GraphCapGap;
             trunkEdges.Add(new GraphEdge { Geometry = LineData(GraphTrunkX, capTopY, GraphTrunkX, timeY[dayStart]), Stroke = GraphBreakBrush, StrokeThickness = 1.5 });
 
-            // Im SAP verlängertes Tagesende (Aufrundung, ergänzte Pause, übernommene Zeit): gestrichelt anfügen.
+            // Im SAP verlängertes Tagesende (Aufrundung, abgebauter Überschuss, ergänzte Pause, übernommene Zeit): gestrichelt anfügen.
             // Nur wenn der Tag eigene Buchungen hat und im SAP wirklich später endet als die letzte Buchung.
             double extMin = _sapDay != null && _sapDay.HasOwnBookings ? _sapDay.SapEndMin - dayEnd.TotalMinutes : 0;
             if (extMin > 0.5)

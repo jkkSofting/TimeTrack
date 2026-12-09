@@ -176,9 +176,11 @@ namespace Zeitmanagement.ViewModel
             Kpis.Clear();
             Kpis.Add(new SapKpiVM("Arbeitszeit", Fmt(r.OwnSpanMin), "gebucht: erste bis letzte Buchung, je Tag", TextBrush));
             if (Math.Abs(r.SapSpanMin - r.OwnSpanMin) > 0.5)
-                Kpis.Add(new SapKpiVM("Arbeitszeit im SAP", Fmt(r.SapSpanMin), "inkl. übertragener Zeit, ergänzter Pause und aufgerundeter Zeit", TextBrush));
+                Kpis.Add(new SapKpiVM("Arbeitszeit im SAP", Fmt(r.SapSpanMin), "inkl. übertragener Zeit, ergänzter Pause, aufgerundeter Zeit und abgebautem Überschuss", TextBrush));
             if (r.RoundingExtendedMin > 0.5)
                 Kpis.Add(new SapKpiVM("Tag verlängert", Fmt(r.RoundingExtendedMin), "aufgerundete Zeit, die im SAP gebucht werden muss: nicht mehr als anwesend", RoundedBrush));
+            if (r.SurplusExtendedMin > 0.5)
+                Kpis.Add(new SapKpiVM("Überschuss abgebaut", Fmt(r.SurplusExtendedMin), "am selben Tag durch Verlängerung des Tages im SAP: wird nicht zu Überstunden", SurplusBrush));
             if (r.RoundedUpMin > 0.5)
                 Kpis.Add(new SapKpiVM("Aufgerundet", Fmt(r.RoundedUpMin), "durch die Rundung der Projekte dazugekommen", RoundedBrush));
             if (r.CarriedOutMin > 0.5)
@@ -200,7 +202,7 @@ namespace Zeitmanagement.ViewModel
             if (!HasDays)
                 StatusNote = "In diesem Monat gibt es keine Buchungen.";
             else if (r.LeftoverMin < 0.5)
-                StatusNote = "Der gesamte Überschuss konnte mit internen Zeiten verrechnet werden.";
+                StatusNote = "Der gesamte Überschuss konnte mit internen Zeiten verrechnet oder am selben Tag abgebaut werden.";
             else if (monthOpen)
                 StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss sind noch gespeichert. Er wird mit weiteren internen Zeiten verrechnet; " +
                              "was am Monatsende übrig bleibt, sind Überstunden.";
@@ -208,6 +210,8 @@ namespace Zeitmanagement.ViewModel
                 StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss ließen sich bis zum Monatsende nicht mehr mit internen Zeiten verrechnen " +
                              "und sind tatsächliche Überstunden.";
 
+            if (r.SurplusExtendedMin > 0.5)
+                StatusNote += $" {Fmt(r.SurplusExtendedMin)} Überschuss wurden am selben Tag abgebaut: Die Tage sind im SAP entsprechend länger (höchstens 10 Stunden Arbeit plus Pause).";
             if (r.CarriedOutMin > 0.5)
                 StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Tag übertragen; die Tageskarten zeigen die angepassten Zeiten.";
             if (r.RoundingExtendedMin > 0.5)
@@ -257,7 +261,7 @@ namespace Zeitmanagement.ViewModel
                         Height = LaneHeight - 2,
                         Brush = seg.IsRounding ? RoundedBrush : BrushOf(seg.Kind),
                         ToolTip = seg.IsCarried && !seg.IsRounding
-                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} (über 10 h)\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({(seg.CarriedFrom.HasValue && IsWeekend(seg.CarriedFrom.Value) ? "Wochenende" : "über 10 h")})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
                               (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
@@ -265,16 +269,30 @@ namespace Zeitmanagement.ViewModel
                             : $"{seg.Project}\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                     });
                 }
-                if (d.AddedBreakMin > 0.5)
+                foreach (var br in d.AddedBreakSpans)
+                {
+                    int brMin = (int)Math.Round(br.Minutes);
+                    string total = d.AddedBreakSpans.Count > 1 ? $"Pause ergänzt: {brMin} min (von insgesamt {(int)Math.Round(d.AddedBreakMin)} min)" : $"Pause ergänzt: {brMin} min";
+                    vm.Rects.Add(new SapRectVM
+                    {
+                        Left = X(br.StartMin),
+                        Top = 0,
+                        Width = Math.Max(2, X(br.StartMin + br.Minutes) - X(br.StartMin)),
+                        Height = d.LaneCount * LaneHeight - 2,
+                        Brush = DiscardedBrush,
+                        ToolTip = $"{total}\n(nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min)"
+                    });
+                }
+                if (d.SurplusExtendedMin > 0.5)
                 {
                     vm.Rects.Add(new SapRectVM
                     {
-                        Left = X(d.AddedBreakStartMin),
+                        Left = X(d.SurplusExtendedStartMin),
                         Top = 0,
-                        Width = Math.Max(2, X(d.AddedBreakStartMin + d.AddedBreakMin) - X(d.AddedBreakStartMin)),
+                        Width = Math.Max(2, X(d.SurplusExtendedStartMin + d.SurplusExtendedMin) - X(d.SurplusExtendedStartMin)),
                         Height = d.LaneCount * LaneHeight - 2,
-                        Brush = DiscardedBrush,
-                        ToolTip = $"Pause ergänzt: {(int)Math.Round(d.AddedBreakMin)} min\n(nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min)"
+                        Brush = SurplusBrush,
+                        ToolTip = $"Überschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min\nTag im SAP verlängert, damit nicht mehr gebucht wird als anwesend (höchstens 10 h Arbeit)"
                     });
                 }
                 foreach (var sp in d.SurplusSpans)
@@ -303,7 +321,7 @@ namespace Zeitmanagement.ViewModel
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
                 if (d.CarriedInMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen (dort mehr als 10 h gearbeitet)", TextBrush));
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen ({CarryReasonOf(d.CarriedInFrom)})", TextBrush));
                 if (d.RoundingExtendedMin > 0.5)
                 {
                     int ext = (int)Math.Round(d.RoundingExtendedMin);
@@ -319,6 +337,11 @@ namespace Zeitmanagement.ViewModel
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.SurplusGeneratedMin)} Überschuss, weil mehrere externe Projekte parallel liefen: kommt in den Speicher", SurplusBrush));
                 if (d.CoveredBySurplusMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredBySurplusMin)} freie interne Zeit mit gespeichertem Überschuss verrechnet: entfällt im SAP", CoveredSurplusBrush));
+                if (d.SurplusExtendedMin > 0.5)
+                {
+                    int ext = (int)Math.Round(d.SurplusExtendedMin);
+                    vm.Lines.Add(new SapLineVM($"−{ext} min Überschuss am selben Tag abgebaut: Tag im SAP um {ext} min verlängert (höchstens 10 h Arbeit)", SurplusBrush));
+                }
                 if (d.DiscardedMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.DiscardedMin)} parallele interne Zeit des Projekts mit mehr Tagesstunden: verworfen, zählt nicht", DiscardedBrush));
                 if (d.InternalBookedMin > 0.5)
@@ -340,8 +363,22 @@ namespace Zeitmanagement.ViewModel
             if (d.CarriedInMin > 0.5) parts.Add($"+{Fmt(d.CarriedInMin)} übertragen");
             if (d.CarriedOutMin > 0.5) parts.Add($"−{Fmt(d.CarriedOutMin)} übertragen");
             if (d.RoundingExtendedMin > 0.5) parts.Add($"+{(int)Math.Round(d.RoundingExtendedMin)} min Aufrundung");
+            if (d.SurplusExtendedMin > 0.5) parts.Add($"+{(int)Math.Round(d.SurplusExtendedMin)} min Überschuss");
             if (d.AddedBreakMin > 0.5) parts.Add($"+{(int)Math.Round(d.AddedBreakMin)} min Pause");
             return "↷ " + string.Join(", ", parts);
+        }
+
+        private static bool IsWeekend(DateTime day)
+        {
+            return day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
+        }
+
+        /// <summary>Warum Zeit auf einen Tag übertragen wurde: Wochenende (dort wird nichts verrechnet) oder Tagesgrenze.</summary>
+        private static string CarryReasonOf(IReadOnlyCollection<DateTime> from)
+        {
+            bool weekend = from.Any(IsWeekend), limit = from.Any(f => !IsWeekend(f));
+            if (weekend && limit) return "Wochenende oder dort mehr als 10 h gearbeitet";
+            return weekend ? "Wochenende: dort wird nichts verrechnet" : "dort mehr als 10 h gearbeitet";
         }
 
         private Dictionary<Tuple<DateTime, string, bool>, int> _booked = new Dictionary<Tuple<DateTime, string, bool>, int>();
