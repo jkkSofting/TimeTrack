@@ -53,6 +53,12 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
+            new ChangelogRelease("2026.50.1", new DateTime(2026, 12, 9), "Übertrag und Überschuss nur auf Tage mit Buchungen",
+                Behoben("Übertragene Zeit (Zeit über 10 Stunden am Tag sowie Buchungen von Wochenende, Feiertag und Urlaub) kommt nur noch auf Tage, an denen du selbst Buchungen hast. Zuvor entstanden Tage ohne eigene Buchungen, die nur aus übertragener Zeit bestanden. Jetzt wartet die Zeit auf den nächsten Arbeitstag mit Buchungen; gibt es noch keinen, bleibt sie offen, bis du wieder gearbeitet hast."),
+                Behoben("Hast du an einem Tag schon 10 Stunden gearbeitet, passt kein Wochenendübertrag und kein Überschuss mehr hinein: Beides wandert einen Tag weiter. Der Überschuss bleibt dabei nicht mehr bis zum Monatsende im Speicher liegen, sondern verlängert den nächsten Tag mit Buchungen, nachdem er zuerst mit freier interner Zeit verrechnet wurde. Ist auch dieser Tag voll, geht er noch einen Tag weiter."),
+                Behoben("Auf einem Tag mit genau 10 Stunden Arbeit, dessen Übertrag komplett weiterwandert, steht die ergänzte Pause (45 Minuten) jetzt hinter dem Tagesende; das Ende im SAP war zuvor um die Pause zu früh."),
+                Verbessert("Die Tageskarten nennen den von früheren Tagen weitergetragenen Überschuss in einer Erklärzeile, Kennzahlen, Statustext, Hilfe und Hinweise sprechen vom „nächsten Arbeitstag mit Buchungen“.")),
+
             new ChangelogRelease("2026.50.0", new DateTime(2026, 12, 9), "Überschuss am selben Tag abbauen, Wochenende auf Arbeitstage übertragen",
                 Neu("Überschuss entsteht, wenn mehrere externe Projekte parallel laufen. Was davon am selben Tag nicht mit freier interner Zeit verrechnet wird, baut die SAP-Verrechnung jetzt noch am selben Tag ab: Der Tag wird im SAP um diese Zeit verlängert, genau wie bei der Aufrundung. So passt im SAP alles in den Tag, und der Überschuss wird nicht zu Überstunden."),
                 Neu("Das geschieht nur, solange der Tag danach höchstens 10 Stunden Arbeit hat. Fehlt durch die Verlängerung die gesetzliche Pause (über 6 Stunden 30 Minuten: 30 Minuten, über 9 Stunden 45 Minuten: 45 Minuten), wird sie ergänzt. Was nicht mehr hineinpasst, bleibt im Überschuss-Speicher und wird wie bisher mit späterer freier interner Zeit verrechnet; was am Monatsende übrig bleibt, sind Überstunden."),
