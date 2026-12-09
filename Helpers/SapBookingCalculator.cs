@@ -77,6 +77,13 @@ namespace Zeitmanagement.Helpers
         public double RoundedUpMin { get; set; }
     }
 
+    /// <summary>Ergänzte Pause an einer Stelle der Zeitleiste.</summary>
+    internal sealed class SapBreakSpan
+    {
+        public double StartMin { get; set; }
+        public double Minutes { get; set; }
+    }
+
     internal sealed class SapDayResult
     {
         public DateTime Date { get; set; }
@@ -101,8 +108,8 @@ namespace Zeitmanagement.Helpers
         /// </summary>
         public double RoundingExtendedMin { get; set; }
         /// <summary>
-        /// Ende des Tages im SAP: reale Arbeitszeit samt übernommener Zeit, verlängert um die im SAP zu buchende Aufrundung
-        /// und ergänzte Pause (Minuten seit 00:00). Ohne Anpassung gleich <see cref="LastEndMin"/>.
+        /// Ende des Tages im SAP: reale Arbeitszeit samt übernommener Zeit, verlängert um die im SAP zu buchende Aufrundung,
+        /// den am selben Tag abgebauten Überschuss und ergänzte Pause (Minuten seit 00:00). Ohne Anpassung gleich <see cref="LastEndMin"/>.
         /// </summary>
         public int SapEndMin { get; set; }
         /// <summary>Dauer des Tages im SAP: <see cref="FirstStartMin"/> bis <see cref="SapEndMin"/>.</summary>
@@ -117,6 +124,14 @@ namespace Zeitmanagement.Helpers
         public double CoveredByExternalMin { get; set; }
         public double CoveredBySurplusMin { get; set; }
         public double SurplusGeneratedMin { get; set; }
+        /// <summary>
+        /// Überschuss dieses Tages, der noch am selben Tag abgebaut wurde, indem der Tag im SAP verlängert wurde
+        /// (wie bei der Aufrundung; höchstens bis 10 h Arbeit, die nötige Pause wird ergänzt). Er verlässt den Speicher
+        /// (<see cref="PoolEndMin"/>) und zählt nicht als Überstunden; <see cref="SurplusGeneratedMin"/> bleibt unverändert.
+        /// </summary>
+        public double SurplusExtendedMin { get; set; }
+        /// <summary>Beginn der Verlängerung durch den abgebauten Überschuss (Minuten seit 00:00; nur bei <see cref="SurplusExtendedMin"/> &gt; 0).</summary>
+        public double SurplusExtendedStartMin { get; set; }
         public double DiscardedMin { get; set; }
         public double PoolStartMin { get; set; }
         public double PoolEndMin { get; set; }
@@ -128,16 +143,22 @@ namespace Zeitmanagement.Helpers
         public List<DateTime> CarriedInFrom { get; } = new List<DateTime>();
         /// <summary>Minuten über der Tagesgrenze, die auf den nächsten Tag übertragen wurden.</summary>
         public double CarriedOutMin { get; set; }
-        /// <summary>Pause, die für die SAP-Zeiten ergänzt wurde, weil sie nicht gemacht wurde (0 = keine Ergänzung).</summary>
+        /// <summary>Pause, die für die SAP-Zeiten ergänzt wurde, weil sie nicht gemacht wurde (0 = keine Ergänzung; Summe aller <see cref="AddedBreakSpans"/>).</summary>
         public double AddedBreakMin { get; set; }
-        /// <summary>Beginn der ergänzten Pause (Minuten seit 00:00).</summary>
+        /// <summary>Beginn der (ersten) ergänzten Pause (Minuten seit 00:00).</summary>
         public double AddedBreakStartMin { get; set; }
+        /// <summary>
+        /// Die ergänzte Pause an ihren Stellen in der Zeitleiste: eine, wenn sie auf einmal dazukam, zwei, wenn zusätzlich zur
+        /// Pause vor übernommener Zeit wegen eines abgebauten Überschusses (<see cref="SurplusExtendedMin"/>) noch Pause hinter
+        /// dem verlängerten Ende nötig wurde.
+        /// </summary>
+        public List<SapBreakSpan> AddedBreakSpans { get; } = new List<SapBreakSpan>();
         /// <summary>Gesetzlich nötige Pause bei der Arbeitszeit des Tages (nur auf angepassten Tagen gesetzt).</summary>
         public double RequiredBreakMin { get; set; }
         /// <summary>Tatsächlich gemachte Pause (Lücken zwischen den Buchungen; nur auf angepassten Tagen gesetzt).</summary>
         public double TakenBreakMin { get; set; }
-        /// <summary>Beginn und Ende des Tages wurden durch Übertrag oder Pausenergänzung angepasst.</summary>
-        public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5 || RoundingExtendedMin > 0.5;
+        /// <summary>Beginn und Ende des Tages wurden durch Übertrag, Pausenergänzung oder Verlängerung (Aufrundung, abgebauter Überschuss) angepasst.</summary>
+        public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5 || RoundingExtendedMin > 0.5 || SurplusExtendedMin > 0.5;
         public List<SapSegment> Segments { get; } = new List<SapSegment>();
         public List<SapSurplusSpan> SurplusSpans { get; } = new List<SapSurplusSpan>();
         public List<SapProjectResult> Projects { get; } = new List<SapProjectResult>();
@@ -150,7 +171,7 @@ namespace Zeitmanagement.Helpers
         public double SpanMin => Days.Sum(d => d.SpanMin);
         /// <summary>Tatsächlich gebuchte Arbeitszeit (erste bis letzte eigene Buchung je Tag), ohne Übertrag und Pausenergänzung.</summary>
         public double OwnSpanMin => Days.Sum(d => d.OwnSpanMin);
-        /// <summary>Dauer der Tage im SAP (inkl. übertragener Zeit, verlängert um Aufrundung und ergänzte Pause).</summary>
+        /// <summary>Dauer der Tage im SAP (inkl. übertragener Zeit, verlängert um Aufrundung, abgebauten Überschuss und ergänzte Pause).</summary>
         public double SapSpanMin => Days.Sum(d => d.SapSpanMin);
         /// <summary>Zeit, um die Tage wegen der Aufrundung verlängert wurden.</summary>
         public double RoundingExtendedMin => Days.Sum(d => d.RoundingExtendedMin);
@@ -161,6 +182,8 @@ namespace Zeitmanagement.Helpers
         public double CoveredByExternalMin => Days.Sum(d => d.CoveredByExternalMin);
         public double CoveredBySurplusMin => Days.Sum(d => d.CoveredBySurplusMin);
         public double SurplusGeneratedMin => Days.Sum(d => d.SurplusGeneratedMin);
+        /// <summary>Überschuss, der am selben Tag durch Verlängerung des Tages abgebaut wurde (zählt nicht als Überstunden).</summary>
+        public double SurplusExtendedMin => Days.Sum(d => d.SurplusExtendedMin);
         public double DiscardedMin => Days.Sum(d => d.DiscardedMin);
         /// <summary>Durch Aufrundung hinzugekommene Minuten (bereits in GrossMin enthalten).</summary>
         public double RoundedUpMin => Days.Sum(d => d.RoundedUpMin);
@@ -334,6 +357,9 @@ namespace Zeitmanagement.Helpers
         /// Wendet die Tagesgrenze an: Arbeitet man an einem Tag mehr als <see cref="MaxDayMinutes"/>, wird alles danach auf
         /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
         /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
+        /// Buchungen an Samstag und Sonntag werden nicht dort verrechnet: Sie gelten als übertragene Zeit, warten auf den
+        /// nächsten Arbeitstag und werden dort wie jeder Übertrag eingerechnet (inklusive Tagesgrenze und Pause); reicht der Tag
+        /// nicht, wandert der Rest weiter.
         /// </summary>
         private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
         {
@@ -363,6 +389,16 @@ namespace Zeitmanagement.Helpers
 
                 List<Entry> own;
                 if (!byDay.TryGetValue(date, out own)) own = new List<Entry>();
+
+                // Am Wochenende wird nichts verrechnet: Die Buchungen wandern wie übertragene Zeit (in ihrer Reihenfolge, nach
+                // dem, was schon wartet) zum nächsten Arbeitstag und wirken dort auf Beginn, Ende und Pause des Tages.
+                if (own.Count > 0 && (date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday))
+                {
+                    var moved = own.Select(e => { var c = e.Copy(); c.Carried = true; c.CarriedFrom = e.CarriedFrom ?? date; return c; }).ToList();
+                    if (held.Count == 0) carryDayStart = moved.Min(x => x.StartMin); // Tagesbeginn des Quelltags, falls der Zielarbeitstag sonst leer ist
+                    held = Append(held, moved);
+                    own = new List<Entry>();
+                }
                 var cin = carry;
                 carry = new List<Entry>();
 
@@ -476,7 +512,7 @@ namespace Zeitmanagement.Helpers
 
                 var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
                 var day = ComputeDay(plan, entries, ref pool);
-                ExtendForRounding(plan, entries, day);
+                ExtendDay(plan, entries, day, ref pool);
                 result.Days.Add(day);
 
                 foreach (var p in day.Projects)
@@ -521,10 +557,14 @@ namespace Zeitmanagement.Helpers
         /// (in Lücken oder hinter die letzte Buchung) ragt und nach der Überschneidungsauflösung im SAP tatsächlich gebucht
         /// werden müsste (extern oder nicht durch den Speicher gedeckter interner Rest), verlängert den Tag
         /// (<see cref="SapDayResult.RoundingExtendedMin"/>). Die Tagesgrenze (Übertrag auf den Folgetag) wurde bereits mit der
-        /// aufgerundeten Zeit angewendet. Ist der Tag dadurch länger als die gemachte Pause erlaubt, wird die nötige Pause
-        /// ergänzt (wie auf Tagen mit Übertrag); gedeckte Aufrundung verlängert den Tag nicht.
+        /// aufgerundeten Zeit angewendet; gedeckte Aufrundung verlängert den Tag nicht.
+        /// <para>Ebenso wird der Überschuss, der an diesem Tag entstanden ist und nach der Verrechnung mit interner Zeit noch im
+        /// Speicher liegt, am selben Tag abgebaut: Der Tag wird um ihn verlängert (<see cref="SapDayResult.SurplusExtendedMin"/>),
+        /// soweit der Tag danach nicht mehr als <see cref="MaxDayMinutes"/> Arbeit hat. Was nicht mehr hineinpasst, bleibt im
+        /// Speicher. Älterer Überschuss aus Vortagen wird nicht abgebaut, sondern wirkt weiter auf spätere interne Zeit.</para>
+        /// Ist der Tag dadurch länger als die gemachte Pause erlaubt, wird die nötige Pause ergänzt (wie auf Tagen mit Übertrag).
         /// </summary>
-        private static void ExtendForRounding(DayPlan plan, List<Entry> entries, SapDayResult day)
+        private static void ExtendDay(DayPlan plan, List<Entry> entries, SapDayResult day, ref double pool)
         {
             var real = RealUnion(entries);
             var extra = new List<int[]>(); // im SAP zu buchende Aufrundung außerhalb der realen Arbeitszeit
@@ -559,26 +599,62 @@ namespace Zeitmanagement.Helpers
             day.RoundingExtendedMin = ext;
 
             int sapEnd = Math.Max(day.LastEndMin, bookedEnd + plan.TrailingBreakMin);
-            if (ext > 0 && !plan.BreakHandled)
+
+            // Überschuss dieses Tages, der noch im Speicher liegt, am selben Tag abbauen: Tag um ihn verlängern
+            int surplusExt = SurplusExtension(entries, day, pool);
+            if (surplusExt > 0)
             {
-                // Der Tag wurde durch die Aufrundung länger: gesetzliche Pause für die neue Arbeitszeit sicherstellen
-                int net = Math.Min(MaxDayMinutes, Coverage(entries));
+                pool -= surplusExt;
+                day.PoolEndMin = pool;
+                day.SurplusExtendedMin = surplusExt;
+                day.SurplusExtendedStartMin = sapEnd;
+                sapEnd += surplusExt;
+            }
+
+            // Auf Tagen ohne Übertrag wird die Pause erst durch eine Verlängerung geprüft; auf Tagen mit Übertrag war sie schon
+            // geplant und muss nur nachgezogen werden, wenn die Verlängerung durch Überschuss mehr Pause verlangt.
+            if (plan.BreakHandled ? surplusExt > 0 : (ext > 0 || surplusExt > 0))
+            {
+                int net = Math.Min(MaxDayMinutes, Coverage(entries) + surplusExt);
                 int required = RequiredBreakMinutes(net);
-                int taken = Gaps(entries);
-                int add = Math.Max(0, required - taken);
-                day.RequiredBreakMin = required;
-                day.TakenBreakMin = taken;
-                day.AddedBreakMin = add;
+                int onTimeline = Gaps(entries) + plan.TrailingBreakMin; // Pausen, die schon in der Zeitleiste stecken
+                int add = Math.Max(0, required - onTimeline);
                 int breakStart = Math.Max(sapEnd, day.DisplayEndMin);
-                day.AddedBreakStartMin = breakStart;
+                if (!plan.BreakHandled)
+                {
+                    day.RequiredBreakMin = required;
+                    day.TakenBreakMin = onTimeline;
+                    day.AddedBreakStartMin = breakStart;
+                }
                 if (add > 0)
                 {
+                    if (plan.BreakHandled)
+                    {
+                        day.RequiredBreakMin = required;
+                        if (day.AddedBreakMin <= 0.5) day.AddedBreakStartMin = breakStart;
+                    }
+                    day.AddedBreakMin += add;
+                    day.AddedBreakSpans.Add(new SapBreakSpan { StartMin = breakStart, Minutes = add });
                     sapEnd = breakStart + add;
                     day.LastEndMin += add;
                     day.DisplayEndMin = breakStart + add;
                 }
             }
             day.SapEndMin = sapEnd;
+        }
+
+        /// <summary>
+        /// Wie viele Minuten Überschuss dieses Tages durch Verlängerung des Tages abgebaut werden: der an diesem Tag entstandene
+        /// Überschuss, soweit er nach der Verrechnung noch im Speicher ist (älterer Überschuss wird zuerst verrechnet), begrenzt
+        /// durch die Arbeitszeit, die der Tag bis zur Tagesgrenze noch aufnimmt (die Pause zählt nicht mit).
+        /// </summary>
+        private static int SurplusExtension(List<Entry> entries, SapDayResult day, double pool)
+        {
+            double open = Math.Min(day.SurplusGeneratedMin, pool);
+            if (open < 1 - Eps) return 0;
+            int room = MaxDayMinutes - Coverage(entries);
+            if (room <= 0) return 0;
+            return (int)Math.Min(Math.Floor(open + Eps), room);
         }
 
         /// <summary>Verrechnet einen Tag (Zerlegung in Abschnitte, Abdeckung, Überschuss-Speicher). <paramref name="pool"/> ist Ein- und Ausgabe.</summary>
@@ -602,6 +678,8 @@ namespace Zeitmanagement.Helpers
                 TakenBreakMin = plan.TakenBreakMin
             };
             day.CarriedInFrom.AddRange(plan.CarriedInFrom);
+            if (plan.AddedBreakMin > 0)
+                day.AddedBreakSpans.Add(new SapBreakSpan { StartMin = plan.AddedBreakStartMin, Minutes = plan.AddedBreakMin });
 
             // Spuren (Lanes) für die Darstellung parallel laufender Buchungen
             var laneOf = new int[entries.Count];
