@@ -177,8 +177,9 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void A_calendar_that_blocks_everything_does_not_loop_forever()
         {
+            // kein Tag kann Zeit aufnehmen: die Schutzgrenze beendet die Suche, und es wird nichts verrechnet
             var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 19, 0) }, null, d => true);
-            Assert.Single(r.Days);
+            Assert.Empty(r.Days);
         }
 
         [Fact]

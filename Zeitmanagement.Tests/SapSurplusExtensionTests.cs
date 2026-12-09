@@ -360,13 +360,50 @@ namespace Zeitmanagement.Tests
             Assert.Equal(240, d.CarriedInMin);
         }
 
+        // ---------- (7) Feiertage und Urlaub ----------
+
         [Fact]
-        public void Booking_on_a_holiday_is_still_settled_on_that_day()
+        public void Booking_on_a_holiday_is_settled_on_the_next_possible_day()
         {
             var d = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 12, 0) }, null, x => x == Mon).Days.Single();
-            Assert.Equal(Mon, d.Date);
-            Assert.Equal(0, d.CarriedInMin);
-            Assert.Equal(240, d.OwnSpanMin);
+            Assert.Equal(Mon.AddDays(1), d.Date);
+            Assert.False(d.HasOwnBookings);
+            Assert.Equal(240, d.CarriedInMin);
+            Assert.Equal(new[] { Mon }, d.CarriedInFrom.ToArray());
+            Assert.Equal(M(8, 0), d.FirstStartMin);
+            Assert.Equal(M(12, 0), d.SapEndMin);
+        }
+
+        [Fact]
+        public void Bookings_on_holiday_vacation_and_weekend_wait_in_order_for_the_next_workday()
+        {
+            // Fr Feiertag, Sa, So, Mo Urlaub (4 Tage mit Buchungen) -> Di
+            var fri = Mon.AddDays(4);
+            Func<DateTime, bool> off = x => x == fri || x == NextMon;
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 10, 0, fri),
+                In("B", true, 8, 0, 9, 0, Sat),
+                In("C", true, 8, 0, 9, 0, Sun),
+                In("D", true, 8, 0, 9, 0, NextMon),
+                In("E", true, 8, 0, 9, 0, NextMon.AddDays(1))
+            }, null, off);
+            var d = r.Days.Single();
+            Assert.Equal(NextMon.AddDays(1), d.Date);
+            Assert.Equal(new[] { fri, Sat, Sun, NextMon }, d.CarriedInFrom.ToArray());
+            Assert.Equal(300, d.CarriedInMin);
+            Assert.Equal(60, d.OwnSpanMin);
+            Assert.Equal(360, d.ExternalMin);
+            Assert.Equal(M(14, 0), d.SapEndMin);        // 09:00 + 5 h übernommen
+        }
+
+        [Fact]
+        public void Holiday_booking_is_split_over_the_following_days_by_the_day_limit()
+        {
+            // Feiertag mit 11 h: der Dienstag nimmt 10 h auf, der Mittwoch den Rest
+            var r = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 19, 0) }, null, x => x == Mon);
+            Assert.Equal(new[] { Mon.AddDays(1), Mon.AddDays(2) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(new double[] { 600, 60 }, r.Days.Select(d => d.ExternalMin).ToArray());
         }
     }
 }

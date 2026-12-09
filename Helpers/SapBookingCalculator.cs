@@ -357,9 +357,9 @@ namespace Zeitmanagement.Helpers
         /// Wendet die Tagesgrenze an: Arbeitet man an einem Tag mehr als <see cref="MaxDayMinutes"/>, wird alles danach auf
         /// den nächsten Kalendertag gerechnet (dort hinter die eigenen Buchungen). Auf angepassten Tagen wird die nötige
         /// Pause ergänzt, soweit sie nicht gemacht wurde; Beginn und Ende verschieben sich entsprechend.
-        /// Buchungen an Samstag und Sonntag werden nicht dort verrechnet: Sie gelten als übertragene Zeit, warten auf den
-        /// nächsten Arbeitstag und werden dort wie jeder Übertrag eingerechnet (inklusive Tagesgrenze und Pause); reicht der Tag
-        /// nicht, wandert der Rest weiter.
+        /// Buchungen an Samstag, Sonntag, Feiertagen und Urlaubstagen werden nicht dort verrechnet: Sie gelten als übertragene
+        /// Zeit, warten auf den nächsten möglichen Arbeitstag und werden dort wie jeder Übertrag eingerechnet (inklusive
+        /// Tagesgrenze und Pause); reicht der Tag nicht, wandert der Rest weiter.
         /// </summary>
         private static List<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay, Func<DateTime, bool> isNonWorkingDay)
         {
@@ -377,11 +377,13 @@ namespace Zeitmanagement.Helpers
                 if (lastAllowedDay.HasValue && date > lastAllowedDay.Value) break;
                 if (date > lastData.AddDays(MaxCarryDays)) break; // Schutz, falls (fast) jeder Tag gesperrt ist
 
-                // Auf Wochenenden, Feiertage und Urlaub wird nichts übertragen: der Übertrag wartet bis zum nächsten freien Arbeitstag.
+                // Samstag, Sonntag, Feiertage und Urlaub sind keine Verrechnungstage.
+                bool blocked = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday
+                               || (isNonWorkingDay != null && isNonWorkingDay(date));
+
+                // Auf solche Tage wird nichts übertragen: der Übertrag wartet bis zum nächsten freien Arbeitstag.
                 if (carry.Count > 0 || held.Count > 0)
                 {
-                    bool blocked = date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday
-                                   || (isNonWorkingDay != null && isNonWorkingDay(date));
                     var combined = Append(held, carry);
                     if (blocked) { held = combined; carry = new List<Entry>(); }
                     else { carry = combined; held = new List<Entry>(); }
@@ -390,9 +392,9 @@ namespace Zeitmanagement.Helpers
                 List<Entry> own;
                 if (!byDay.TryGetValue(date, out own)) own = new List<Entry>();
 
-                // Am Wochenende wird nichts verrechnet: Die Buchungen wandern wie übertragene Zeit (in ihrer Reihenfolge, nach
-                // dem, was schon wartet) zum nächsten Arbeitstag und wirken dort auf Beginn, Ende und Pause des Tages.
-                if (own.Count > 0 && (date.DayOfWeek == DayOfWeek.Saturday || date.DayOfWeek == DayOfWeek.Sunday))
+                // An solchen Tagen wird auch nichts verrechnet: Die Buchungen wandern wie übertragene Zeit (in ihrer Reihenfolge,
+                // nach dem, was schon wartet) zum nächsten möglichen Arbeitstag und wirken dort auf Beginn, Ende und Pause des Tages.
+                if (own.Count > 0 && blocked)
                 {
                     var moved = own.Select(e => { var c = e.Copy(); c.Carried = true; c.CarriedFrom = e.CarriedFrom ?? date; return c; }).ToList();
                     if (held.Count == 0) carryDayStart = moved.Min(x => x.StartMin); // Tagesbeginn des Quelltags, falls der Zielarbeitstag sonst leer ist
@@ -487,8 +489,8 @@ namespace Zeitmanagement.Helpers
         /// übertragen würde, wird am letzten Tag als übertragen ausgewiesen, aber nicht mehr verrechnet.
         /// </param>
         /// <param name="isNonWorkingDay">
-        /// Tage, auf die keine Zeit übertragen werden darf (Feiertage, Urlaub); Samstag und Sonntag gelten immer.
-        /// Eigene Buchungen auf solchen Tagen werden normal verrechnet.
+        /// Tage, an denen nichts verrechnet wird (Feiertage, Urlaub); Samstag und Sonntag gelten immer. Eigene Buchungen
+        /// auf solchen Tagen und übertragene Zeit warten auf den nächsten Tag, der nicht zählt.
         /// </param>
         public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month, Func<DateTime, bool> isNonWorkingDay)
         {
