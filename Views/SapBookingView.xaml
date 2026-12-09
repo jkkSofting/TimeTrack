@@ -358,20 +358,6 @@
                                             TextWrapping="Wrap"
                                             ToolTip="Mehr als 10 Stunden an einem Tag: die Zeit danach wird auf den nächsten Tag gerechnet, Pausen werden ergänzt."
                                             Visibility="{Binding HasTransfer, Converter={StaticResource BoolToVis}}" />
-                                        <!--  Buchungstexte des Tages (auch der von früheren Tagen übernommenen) in die Zwischenablage  -->
-                                        <Button
-                                            Margin="0,8,0,0"
-                                            Command="{Binding CopyTextsCommand}"
-                                            CommandParameter="plain"
-                                            Content="{Binding CopyTextsLabel}"
-                                            FontSize="11"
-                                            Style="{StaticResource Button.Link}"
-                                            ToolTip="{Binding CopyTextsToolTip}"
-                                            Visibility="{Binding HasBookingTexts, Converter={StaticResource BoolToVis}}">
-                                            <Button.InputBindings>
-                                                <MouseBinding Command="{Binding CopyTextsCommand}" CommandParameter="detailed" MouseAction="RightClick" />
-                                            </Button.InputBindings>
-                                        </Button>
                                     </StackPanel>
 
                                     <!--  Zeitleiste, Erklärung, Speicher  -->
@@ -529,6 +515,20 @@
                                                                     Foreground="{DynamicResource Theme.TextMuted}">
                                                                     <Run Text="{Binding TypeText, Mode=OneWay}" /><Run Text=" · gebucht " /><Run Text="{Binding GrossText, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding NoteText, Mode=OneWay}" />
                                                                 </TextBlock>
+                                                                <!--  Buchungstexte dieses Kostenträgers an diesem Tag (auch die von früheren Tagen übernommenen)  -->
+                                                                <Button
+                                                                    Margin="14,2,0,0"
+                                                                    Command="{Binding CopyTextsCommand}"
+                                                                    CommandParameter="plain"
+                                                                    Content="{Binding CopyTextsLabel}"
+                                                                    FontSize="10"
+                                                                    Style="{StaticResource Button.Link}"
+                                                                    ToolTip="{Binding CopyTextsToolTip}"
+                                                                    Visibility="{Binding HasBookingTexts, Converter={StaticResource BoolToVis}}">
+                                                                    <Button.InputBindings>
+                                                                        <MouseBinding Command="{Binding CopyTextsCommand}" CommandParameter="detailed" MouseAction="RightClick" />
+                                                                    </Button.InputBindings>
+                                                                </Button>
                                                             </StackPanel>
                                                             <Button
                                                                 Grid.Column="1"

@@ -150,7 +150,7 @@ namespace Zeitmanagement.ViewModel
                     RoundingMinutes = e.RundungMinuten,
                     BookingId = e.Id
                 });
-                _bookingTexts[e.Id] = new SapBookingText { Date = e.Datum, StartMin = s, EndMin = en, Project = e.Projektname, Text = e.Beschreibung };
+                _bookingTexts[e.Id] = new SapBookingText { Date = e.Datum, StartMin = s, EndMin = en, Project = e.Projektname, IsExternal = e.IstExtern, Text = e.Beschreibung };
                 if (e.RundungMinuten > 0 && e.Projektname != null)
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
@@ -314,6 +314,9 @@ namespace Zeitmanagement.ViewModel
                     });
                 }
 
+                // Buchungen des Tages mit ihrem Text, auch die von früheren Tagen übernommenen: je Kostenträger-Zeile zum Kopieren
+                var dayTexts = d.BookingIds.Where(_bookingTexts.ContainsKey).Select(id => _bookingTexts[id]).ToList();
+
                 foreach (var row in ToKtrRows(d.Projects))
                 {
                     row.Date = d.Date;
@@ -321,17 +324,16 @@ namespace Zeitmanagement.ViewModel
                     // Nur abgehakt, wenn sich die Zeit seither nicht geändert hat
                     row.SetBookedSilently(_booked.TryGetValue(Tuple.Create(d.Date, row.Name, row.IsExternal), out var m) && m == row.Minutes);
                     row.BookedChanged = OnBookedChanged;
+
+                    var rowTexts = dayTexts.Where(t => KtrOf(t.Project) == row.Name && t.IsExternal == row.IsExternal).ToList();
+                    row.SetBookingTexts(
+                        SapBookingTextBuilder.Build(rowTexts, d.Date, false),
+                        SapBookingTextBuilder.Build(rowTexts, d.Date, true),
+                        SapBookingTextBuilder.CountWithText(rowTexts),
+                        rowTexts.Any(t => t.Date.Date != d.Date.Date));
                     vm.Projects.Add(row);
                 }
                 vm.UpdateBooked();
-
-                // Buchungstexte aller Buchungen des Tages, auch der von früheren Tagen übernommenen
-                var dayTexts = d.BookingIds.Where(_bookingTexts.ContainsKey).Select(id => _bookingTexts[id]).ToList();
-                vm.SetBookingTexts(
-                    SapBookingTextBuilder.Build(dayTexts, d.Date, false),
-                    SapBookingTextBuilder.Build(dayTexts, d.Date, true),
-                    SapBookingTextBuilder.CountWithText(dayTexts),
-                    dayTexts.Any(t => t.Date.Date != d.Date.Date));
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
                 if (d.CarriedInMin > 0.5)
@@ -580,6 +582,7 @@ namespace Zeitmanagement.ViewModel
         public SapProjectRowVM()
         {
             CopyCommand = new DelegateCommand(Copy, which => TextFor(which).Length > 0);
+            CopyTextsCommand = new DelegateCommand(CopyTexts, _ => HasBookingTexts);
         }
 
         public string Name { get; set; }
@@ -665,19 +668,84 @@ namespace Zeitmanagement.ViewModel
             if (text.Length == 0) return;
             bool name = !(which as string ?? string.Empty).StartsWith("hours", StringComparison.Ordinal);
 
+            if (!TrySetClipboard(text)) return;
+
+            NameCopied = name;
+            HoursCopied = !name;
+            TextsCopied = false;
+            StartFlash();
+        }
+
+        // ---------- Buchungstexte dieses Kostenträgers an diesem Tag kopieren ----------
+
+        private string _plainTexts = string.Empty;
+        private string _detailedTexts = string.Empty;
+        private int _textCount;
+        private bool _hasForeignTexts;
+
+        public void SetBookingTexts(string plain, string detailed, int count, bool hasForeign)
+        {
+            _plainTexts = plain ?? string.Empty;
+            _detailedTexts = detailed ?? string.Empty;
+            _textCount = count;
+            _hasForeignTexts = hasForeign;
+            RaisePropertyChanged(nameof(HasBookingTexts));
+            RaisePropertyChanged(nameof(CopyTextsToolTip));
+            CopyTextsCommand.RaiseCanExecuteChanged();
+        }
+
+        /// <summary>Hat mindestens eine Buchung dieses Kostenträgers an diesem Tag einen Text (sonst gibt es nichts zu kopieren).</summary>
+        public bool HasBookingTexts => _plainTexts.Length > 0;
+
+        /// <summary>Parameter: "plain" (nur die Texte) oder "detailed" (mit Uhrzeit und Projekt).</summary>
+        public DelegateCommand CopyTextsCommand { get; }
+
+        private bool _textsCopied;
+        public bool TextsCopied
+        {
+            get => _textsCopied;
+            private set
+            {
+                if (SetProperty(ref _textsCopied, value))
+                    RaisePropertyChanged(nameof(CopyTextsLabel));
+            }
+        }
+
+        public string CopyTextsLabel => _textsCopied ? "✓ Kopiert" : "Buchungstexte kopieren";
+
+        public string CopyTextsToolTip =>
+            "Linksklick: die Buchungstexte dieses Kostenträgers kopieren, eine Zeile je Buchung (" + _textCount + (_textCount == 1 ? " Buchung" : " Buchungen") + " mit Text)" + Environment.NewLine +
+            "Rechtsklick: mit Uhrzeit und Projekt kopieren" +
+            (_hasForeignTexts ? Environment.NewLine + "Enthält auch Buchungen, die von früheren Tagen übernommen wurden." : string.Empty);
+
+        private void CopyTexts(object which)
+        {
+            string text = (which as string) == "detailed" ? _detailedTexts : _plainTexts;
+            if (text.Length == 0 || !TrySetClipboard(text)) return;
+
+            NameCopied = false;
+            HoursCopied = false;
+            TextsCopied = true;
+            StartFlash();
+        }
+
+        private static bool TrySetClipboard(string text)
+        {
             try
             {
                 Clipboard.SetText(text);
+                return true;
             }
             catch (Exception)
             {
                 // Zwischenablage gerade von einem anderen Programm belegt: keine Rückmeldung zeigen.
-                return;
+                return false;
             }
+        }
 
-            NameCopied = name;
-            HoursCopied = !name;
-
+        /// <summary>Lässt die Rückmeldung „kopiert“ kurz stehen und nimmt sie dann zurück.</summary>
+        private void StartFlash()
+        {
             if (_flashTimer == null)
             {
                 _flashTimer = new DispatcherTimer { Interval = CopiedFlash };
@@ -686,6 +754,7 @@ namespace Zeitmanagement.ViewModel
                     _flashTimer.Stop();
                     NameCopied = false;
                     HoursCopied = false;
+                    TextsCopied = false;
                 };
             }
             _flashTimer.Stop();
@@ -727,85 +796,5 @@ namespace Zeitmanagement.ViewModel
             AllBooked = Projects.Count > 0 && Projects.All(p => p.IsBooked);
         }
 
-        // ---------- Buchungstexte kopieren ----------
-
-        private static readonly TimeSpan CopiedFlash = TimeSpan.FromMilliseconds(1200);
-
-        private string _plainTexts = string.Empty;
-        private string _detailedTexts = string.Empty;
-        private int _textCount;
-        private bool _hasForeignTexts;
-
-        /// <summary>Hat mindestens eine Buchung des Tages einen Text (sonst gibt es nichts zu kopieren).</summary>
-        public bool HasBookingTexts => _plainTexts.Length > 0;
-
-        /// <summary>Parameter: "plain" (nur die Texte) oder "detailed" (mit Uhrzeit und Projekt).</summary>
-        public DelegateCommand CopyTextsCommand { get; }
-
-        private bool _textsCopied;
-        /// <summary>Kurz true nach dem Kopieren, damit die View eine Rückmeldung zeigen kann.</summary>
-        public bool TextsCopied
-        {
-            get => _textsCopied;
-            private set
-            {
-                if (SetProperty(ref _textsCopied, value))
-                    RaisePropertyChanged(nameof(CopyTextsLabel));
-            }
-        }
-
-        public string CopyTextsLabel => _textsCopied ? "✓ Kopiert" : "Texte kopieren";
-
-        public string CopyTextsToolTip =>
-            "Linksklick: die Buchungstexte kopieren, eine Zeile je Buchung (" + _textCount + (_textCount == 1 ? " Buchung" : " Buchungen") + " mit Text)" + Environment.NewLine +
-            "Rechtsklick: mit Uhrzeit und Projekt kopieren" + Environment.NewLine +
-            (_hasForeignTexts ? "Enthält auch die Buchungen, die von früheren Tagen übernommen wurden." : "Alle Buchungen dieses Tages; Buchungen ohne Text fehlen.");
-
-        public SapDayVM()
-        {
-            CopyTextsCommand = new DelegateCommand(CopyTexts, _ => HasBookingTexts);
-        }
-
-        public void SetBookingTexts(string plain, string detailed, int count, bool hasForeign)
-        {
-            _plainTexts = plain ?? string.Empty;
-            _detailedTexts = detailed ?? string.Empty;
-            _textCount = count;
-            _hasForeignTexts = hasForeign;
-            RaisePropertyChanged(nameof(HasBookingTexts));
-            RaisePropertyChanged(nameof(CopyTextsToolTip));
-            CopyTextsCommand.RaiseCanExecuteChanged();
-        }
-
-        private DispatcherTimer _flashTimer;
-
-        private void CopyTexts(object which)
-        {
-            string text = (which as string) == "detailed" ? _detailedTexts : _plainTexts;
-            if (text.Length == 0) return;
-
-            try
-            {
-                Clipboard.SetText(text);
-            }
-            catch (Exception)
-            {
-                // Zwischenablage gerade von einem anderen Programm belegt: keine Rückmeldung zeigen.
-                return;
-            }
-
-            TextsCopied = true;
-            if (_flashTimer == null)
-            {
-                _flashTimer = new DispatcherTimer { Interval = CopiedFlash };
-                _flashTimer.Tick += (s, e) =>
-                {
-                    _flashTimer.Stop();
-                    TextsCopied = false;
-                };
-            }
-            _flashTimer.Stop();
-            _flashTimer.Start();
-        }
     }
 }
