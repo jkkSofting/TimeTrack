@@ -79,7 +79,7 @@
                 <TextBlock Style="{StaticResource Text.PageTitle}" Text="SAP-Verrechnung" />
                 <TextBlock
                     Style="{StaticResource Text.Subtitle}"
-                    Text="Was muss wirklich im SAP gebucht werden? Externe Zeit deckt parallele interne Zeit ab; Überschuss wird bis Monatsende auf freie interne Zeiten geschoben."
+                    Text="Was muss wirklich im SAP gebucht werden? Externe Zeit deckt parallele interne Zeit ab; Überschuss wird am selben Tag durch Verlängerung des Tages abgebaut, der Rest bis Monatsende auf freie interne Zeiten geschoben. Buchungen an Wochenenden, Feiertagen und Urlaub werden auf den nächsten Arbeitstag übertragen."
                     TextTrimming="None"
                     TextWrapping="Wrap" />
             </StackPanel>
@@ -177,6 +177,10 @@
                     <StackPanel Style="{StaticResource LegendItem}">
                         <Border Background="{DynamicResource Theme.Data5}" Style="{StaticResource LegendSwatch}" />
                         <TextBlock Style="{StaticResource Text.Muted}" Text="Aufgerundete Zeit (Rundung des Projekts)" />
+                    </StackPanel>
+                    <StackPanel Style="{StaticResource LegendItem}">
+                        <Border Background="{DynamicResource Theme.Data4}" Style="{StaticResource LegendSwatch}" />
+                        <TextBlock Style="{StaticResource Text.Muted}" Text="Überschuss am selben Tag abgebaut (Tag im SAP verlängert)" />
                     </StackPanel>
                     <StackPanel Style="{StaticResource LegendItem}">
                         <Border

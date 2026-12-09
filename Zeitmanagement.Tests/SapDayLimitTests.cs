@@ -124,11 +124,14 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void Overflow_on_a_weekend_day_goes_to_monday_and_nothing_lands_on_sunday()
+        public void Weekend_booking_is_not_settled_on_the_weekend_but_on_the_next_workdays()
         {
+            // Samstag 11 h: nichts wird am Wochenende verrechnet; der Montag nimmt 10 h auf, der Rest geht auf den Dienstag
             var sat = Mon.AddDays(5);
             var r = SapBookingCalculator.Calculate(new[] { In(sat, 8, 0, 19, 0) });
-            Assert.Equal(new[] { sat, Mon.AddDays(7) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(new[] { Mon.AddDays(7), Mon.AddDays(8) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(new double[] { 600, 60 }, r.Days.Select(d => d.ExternalMin).ToArray());
+            Assert.Equal(new double[] { 600, 60 }, r.Days.Select(d => d.CarriedInMin).ToArray());
         }
 
         [Fact]
@@ -140,10 +143,13 @@ namespace Zeitmanagement.Tests
                 In(fri, 8, 0, 19, 0),               // 1 h Übertrag
                 In(fri.AddDays(1), 8, 0, 20, 0)     // Samstag: 2 h Überhang
             });
-            Assert.Equal(new[] { fri, fri.AddDays(1), fri.AddDays(3) }, r.Days.Select(d => d.Date).ToArray());
-            Assert.Equal(DayOfWeek.Monday, r.Days[2].Date.DayOfWeek);
-            Assert.Equal(180, r.Days[2].ExternalMin);
-            Assert.Equal(180, r.Days[2].CarriedInMin);
+            // Freitag behält 10 h; Samstag (12 h) wird nicht dort verrechnet, sondern wartet hinter dem Freitags-Übertrag (1 h):
+            // 13 h = 10 h am Montag + 3 h am Dienstag
+            Assert.Equal(new[] { fri, fri.AddDays(3), fri.AddDays(4) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(DayOfWeek.Monday, r.Days[1].Date.DayOfWeek);
+            Assert.Equal(new double[] { 600, 600, 180 }, r.Days.Select(d => d.ExternalMin).ToArray());
+            Assert.Equal(new double[] { 0, 600, 180 }, r.Days.Select(d => d.CarriedInMin).ToArray());
+            Assert.Equal(new[] { fri, fri.AddDays(1) }, r.Days[1].CarriedInFrom.ToArray());
         }
 
         [Fact]
@@ -171,8 +177,9 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void A_calendar_that_blocks_everything_does_not_loop_forever()
         {
+            // kein Tag kann Zeit aufnehmen: die Schutzgrenze beendet die Suche, und es wird nichts verrechnet
             var r = SapBookingCalculator.Calculate(new[] { In(Mon, 8, 0, 19, 0) }, null, d => true);
-            Assert.Single(r.Days);
+            Assert.Empty(r.Days);
         }
 
         [Fact]
@@ -188,12 +195,14 @@ namespace Zeitmanagement.Tests
         public void Parallel_bookings_count_once_towards_the_limit()
         {
             // zwei parallele Buchungen über 6 h: nur 6 h Arbeit, nichts wird übertragen
+            // (der Überschuss verlängert den Tag nur, er schiebt keine Zeit auf den Folgetag)
             var r = SapBookingCalculator.Calculate(new[]
             {
                 In(Mon, 8, 0, 14, 0, true, "A"), In(Mon, 8, 0, 14, 0, true, "B")
             });
             Assert.Single(r.Days);
-            Assert.False(r.Days[0].IsAdjusted);
+            Assert.Equal(0, r.Days[0].CarriedOutMin);
+            Assert.Equal(0, r.Days[0].CarriedInMin);
         }
 
         [Fact]

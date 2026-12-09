@@ -172,9 +172,10 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void Rounding_covered_by_surplus_does_not_extend_the_day()
+        public void Rounding_covered_by_surplus_does_not_extend_the_day_by_rounding()
         {
-            // A und B extern parallel 08:00-10:00 -> 120 min Überschuss; C intern 10:00-10:50 -> 11:00 voll gedeckt
+            // A und B extern parallel 08:00-10:00 -> 120 min Überschuss; C intern 10:00-10:50 -> 11:00 voll gedeckt.
+            // Die gedeckte Aufrundung verlängert den Tag nicht; nur der Rest des Überschusses (60 min) wird am selben Tag abgebaut.
             var r = SapBookingCalculator.Calculate(new[]
             {
                 In("A", true, 8, 0, 10, 0),
@@ -185,8 +186,9 @@ namespace Zeitmanagement.Tests
             Assert.Equal(0, d.InternalBookedMin);
             Assert.Equal(60, d.CoveredBySurplusMin);
             Assert.Equal(0, d.RoundingExtendedMin);
+            Assert.Equal(60, d.SurplusExtendedMin);
             Assert.Equal(M(10, 50), d.LastEndMin);
-            Assert.Equal(M(10, 50), d.SapEndMin);
+            Assert.Equal(M(11, 50), d.SapEndMin);       // 10:50 + 60 min abgebauter Überschuss
         }
 
         [Fact]
@@ -442,8 +444,11 @@ namespace Zeitmanagement.Tests
             });
             var d = r.Days.Single();
             Assert.Equal(5, d.RoundingExtendedMin);     // 10:10-10:15 einmal
-            Assert.Equal(M(10, 15), d.SapEndMin);
-            Assert.Equal(M(2, 15), d.SapSpanMin);
+            Assert.Equal(15, d.SurplusGeneratedMin);    // B und C laufen 15 min parallel
+            Assert.Equal(15, d.SurplusExtendedMin);     // am selben Tag abgebaut
+            Assert.Equal(M(10, 30), d.SapEndMin);       // 10:15 + 15 min
+            Assert.Equal(M(2, 30), d.SapSpanMin);
+            Assert.Equal(d.SapTotalMin, d.SapSpanMin);  // im SAP steht nicht mehr, als der Tag lang ist
             Assert.Equal(M(10, 10), d.LastEndMin);
         }
 

@@ -121,7 +121,8 @@ namespace Zeitmanagement.Helpers
 
     /// <summary>
     /// Welche Tage nicht arbeitsfrei im Sinne der SAP-Verrechnung sind: Samstag, Sonntag, gesetzliche Feiertage des
-    /// Bundeslands und eingetragener Urlaub. Auf solche Tage wird keine Arbeitszeit übertragen.
+    /// Bundeslands und eingetragener Urlaub. Solche Tage werden in der SAP-Verrechnung nicht verrechnet: Buchungen von
+    /// diesen Tagen und übertragene Zeit warten auf den nächsten Arbeitstag.
     /// </summary>
     internal sealed class WorkCalendar
     {
