@@ -351,6 +351,8 @@ namespace Zeitmanagement.ViewModel
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.SurplusGeneratedMin)} Überschuss, weil mehrere externe Projekte parallel liefen: kommt in den Speicher", SurplusBrush));
                 if (d.PoolStartMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.PoolStartMin)} Überschuss von früheren Tagen weitergetragen (dort war der Tag schon voll)", SurplusBrush));
+                if (d.SurplusDeferredMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.SurplusDeferredMin)} Überschuss passt nicht mehr in den Tag (schon 10 h): wird an diesem Tag nicht gebucht, sondern am nächsten Arbeitstag mit Buchungen", SurplusBrush));
                 if (d.CoveredBySurplusMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredBySurplusMin)} freie interne Zeit mit gespeichertem Überschuss verrechnet: entfällt im SAP", CoveredSurplusBrush));
                 if (d.SurplusExtendedMin > 0.5)
@@ -465,7 +467,9 @@ namespace Zeitmanagement.ViewModel
                     CoveredByExternalMin = g.Sum(p => p.CoveredByExternalMin),
                     CoveredBySurplusMin = g.Sum(p => p.CoveredBySurplusMin),
                     DiscardedMin = g.Sum(p => p.DiscardedMin),
-                    RoundedUpMin = g.Sum(p => p.RoundedUpMin)
+                    RoundedUpMin = g.Sum(p => p.RoundedUpMin),
+                    SurplusDonatedMin = g.Sum(p => p.SurplusDonatedMin),
+                    SurplusBookedMin = g.Sum(p => p.SurplusBookedMin)
                 }))
                 .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase);
         }
@@ -477,6 +481,10 @@ namespace Zeitmanagement.ViewModel
             if (p.CoveredBySurplusMin > 0.5) notes.Add($"−{Fmt(p.CoveredBySurplusMin)} durch Speicher");
             if (p.DiscardedMin > 0.5) notes.Add($"−{Fmt(p.DiscardedMin)} verworfen");
             if (p.RoundedUpMin > 0.5) notes.Add($"+{Fmt(p.RoundedUpMin)} aufgerundet");
+            // Überschuss (parallel zu einem anderen externen Projekt) wird erst gebucht, wenn er verrechnet wird: am selben oder einem späteren Tag
+            double surplusNet = p.SurplusBookedMin - p.SurplusDonatedMin;
+            if (surplusNet < -0.5) notes.Add($"−{Fmt(-surplusNet)} Überschuss: wird später gebucht");
+            else if (surplusNet > 0.5) notes.Add($"+{Fmt(surplusNet)} Überschuss von früher");
             return new SapProjectRowVM
             {
                 Name = p.Project,

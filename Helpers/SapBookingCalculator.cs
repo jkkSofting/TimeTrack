@@ -80,6 +80,14 @@ namespace Zeitmanagement.Helpers
         public double DiscardedMin { get; set; }
         /// <summary>Durch Aufrundung hinzugekommene Minuten (bereits in GrossMin enthalten).</summary>
         public double RoundedUpMin { get; set; }
+        /// <summary>
+        /// Überschuss, den dieses Projekt an diesem Tag verursacht hat: Zeit, die parallel zu einem anderen externen Projekt lief
+        /// (in GrossMin enthalten, aber noch nicht in BookedMin). Sie wird erst gebucht, wenn der Überschuss verrechnet oder der Tag
+        /// um ihn verlängert wird, am selben Tag oder an einem späteren.
+        /// </summary>
+        public double SurplusDonatedMin { get; set; }
+        /// <summary>Überschuss dieses Projekts, der an diesem Tag gebucht wurde (in BookedMin enthalten), auch der von früheren Tagen.</summary>
+        public double SurplusBookedMin { get; set; }
     }
 
     /// <summary>Ergänzte Pause an einer Stelle der Zeitleiste.</summary>
@@ -139,6 +147,14 @@ namespace Zeitmanagement.Helpers
         /// (<see cref="PoolEndMin"/>) und zählt nicht als Überstunden; <see cref="SurplusGeneratedMin"/> bleibt unverändert.
         /// </summary>
         public double SurplusExtendedMin { get; set; }
+        /// <summary>
+        /// Überschuss dieses Tages, der weder mit interner Zeit verrechnet noch durch Verlängerung des Tages abgebaut werden
+        /// konnte (der Tag hat schon 10 h Arbeit): Er wird an diesem Tag nicht gebucht, sondern bleibt im Speicher (<see cref="PoolEndMin"/>)
+        /// und wird am nächsten Tag mit Buchungen gebucht.
+        /// </summary>
+        public double SurplusDeferredMin { get; set; }
+        /// <summary>Überschuss von früheren Tagen, der an diesem Tag gebucht wurde (verrechnet mit interner Zeit oder als Verlängerung).</summary>
+        public double SurplusReleasedMin { get; set; }
         /// <summary>Beginn der Verlängerung durch den abgebauten Überschuss (Minuten seit 00:00; nur bei <see cref="SurplusExtendedMin"/> &gt; 0).</summary>
         public double SurplusExtendedStartMin { get; set; }
         public double DiscardedMin { get; set; }
@@ -249,6 +265,58 @@ namespace Zeitmanagement.Helpers
             public DateTime? CarriedFrom;
             public int BookingId;
             public Entry Copy() { return (Entry)MemberwiseClone(); }
+        }
+
+        /// <summary>Überschuss im Speicher: Zeit, die ein paralleles externes Projekt gebucht hat, ohne dass sie in die Anwesenheit passt.</summary>
+        private sealed class PoolItem
+        {
+            /// <summary>Das Projekt, dessen Buchung den Überschuss verursacht hat (läuft parallel zu einem anderen externen Projekt).</summary>
+            public string Project;
+            public int BookingId;
+            public double Minutes;
+            /// <summary>true = an dem Tag entstanden, der gerade berechnet wird.</summary>
+            public bool IsNew;
+        }
+
+        /// <summary>
+        /// Der Überschuss-Speicher. Jeder Überschuss kennt sein Projekt, denn gebucht wird die Zeit erst, wenn sie verrechnet oder
+        /// der Tag um sie verlängert wird (am selben oder einem späteren Tag): dann steht sie in den Zeilen des Projekts an diesem
+        /// Tag. Ältester Überschuss wird zuerst verbraucht.
+        /// </summary>
+        private sealed class SurplusPool
+        {
+            public readonly List<PoolItem> Items = new List<PoolItem>();
+
+            public double Total { get { return Items.Sum(i => i.Minutes); } }
+
+            public void Add(string project, int bookingId, double minutes)
+            {
+                Items.Add(new PoolItem { Project = project, BookingId = bookingId, Minutes = minutes, IsNew = true });
+            }
+
+            /// <summary>Entnimmt <paramref name="minutes"/> (ältester Überschuss zuerst) und gibt zurück, woraus sie bestanden.</summary>
+            public List<PoolItem> Take(double minutes)
+            {
+                var taken = new List<PoolItem>();
+                double left = minutes;
+                while (left > Eps && Items.Count > 0)
+                {
+                    var item = Items[0];
+                    if (item.Minutes <= left + Eps)
+                    {
+                        taken.Add(item);
+                        left -= item.Minutes;
+                        Items.RemoveAt(0);
+                    }
+                    else
+                    {
+                        taken.Add(new PoolItem { Project = item.Project, BookingId = item.BookingId, Minutes = left, IsNew = item.IsNew });
+                        item.Minutes -= left;
+                        left = 0;
+                    }
+                }
+                return taken;
+            }
         }
 
         /// <summary>Höchste Arbeitszeit eines Tages in Minuten; alles darüber wird auf den nächsten Tag gerechnet.</summary>
@@ -490,7 +558,7 @@ namespace Zeitmanagement.Helpers
         {
             var result = new SapMonthResult();
             var monthProjects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
-            double pool = 0;
+            var pool = new SurplusPool();
 
             var byDay = inputs
                 .Where(x => x != null && x.EndMin > x.StartMin)
@@ -507,8 +575,12 @@ namespace Zeitmanagement.Helpers
                 if (!inMonth) continue; // Tage vor dem Monat dienen nur dem Übertrag; ihr Speicher zählt nicht
 
                 var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
-                var day = ComputeDay(plan, entries, ref pool);
-                ExtendDay(plan, entries, day, ref pool);
+                var day = ComputeDay(plan, entries, pool);
+                ExtendDay(plan, entries, day, pool);
+
+                // Überschuss dieses Tages, der übrig blieb (der Tag war voll), wird an diesem Tag nicht gebucht und einen Tag weitergetragen
+                day.SurplusDeferredMin = pool.Items.Where(i => i.IsNew).Sum(i => i.Minutes);
+                foreach (var item in pool.Items) item.IsNew = false;
                 result.Days.Add(day);
 
                 foreach (var p in day.Projects)
@@ -524,10 +596,12 @@ namespace Zeitmanagement.Helpers
                     mp.CoveredByExternalMin += p.CoveredByExternalMin;
                     mp.CoveredBySurplusMin += p.CoveredBySurplusMin;
                     mp.DiscardedMin += p.DiscardedMin;
+                    mp.SurplusDonatedMin += p.SurplusDonatedMin;
+                    mp.SurplusBookedMin += p.SurplusBookedMin;
                 }
             }
 
-            result.LeftoverMin = pool;
+            result.LeftoverMin = pool.Total;
             result.Projects.AddRange(monthProjects.Values
                 .OrderByDescending(p => p.IsExternal)
                 .ThenBy(p => p.Project, StringComparer.CurrentCultureIgnoreCase));
@@ -561,7 +635,7 @@ namespace Zeitmanagement.Helpers
         /// verlängert sich um den Rest.</para>
         /// Ist der Tag dadurch länger als die gemachte Pause erlaubt, wird die nötige Pause ergänzt (wie auf Tagen mit Übertrag).
         /// </summary>
-        private static void ExtendDay(DayPlan plan, List<Entry> entries, SapDayResult day, ref double pool)
+        private static void ExtendDay(DayPlan plan, List<Entry> entries, SapDayResult day, SurplusPool pool)
         {
             var real = RealUnion(entries);
             var extra = new List<int[]>(); // im SAP zu buchende Aufrundung außerhalb der realen Arbeitszeit
@@ -598,11 +672,11 @@ namespace Zeitmanagement.Helpers
             int sapEnd = Math.Max(day.LastEndMin, bookedEnd + plan.TrailingBreakMin);
 
             // Überschuss dieses Tages, der noch im Speicher liegt, am selben Tag abbauen: Tag um ihn verlängern
-            int surplusExt = SurplusExtension(entries, day, pool);
+            int surplusExt = SurplusExtension(entries, day, pool.Total);
             if (surplusExt > 0)
             {
-                pool -= surplusExt;
-                day.PoolEndMin = pool;
+                BookReleased(day, pool.Take(surplusExt));  // die verlängerte Zeit wird im SAP auf die Verursacher gebucht
+                day.PoolEndMin = pool.Total;
                 day.SurplusExtendedMin = surplusExt;
                 day.SurplusExtendedStartMin = sapEnd;
                 sapEnd += surplusExt;
@@ -656,8 +730,35 @@ namespace Zeitmanagement.Helpers
             return (int)Math.Min(Math.Floor(open + Eps), room);
         }
 
+        /// <summary>
+        /// Bucht verbrauchten Überschuss an diesem Tag: Er steht in den Zeilen seines Projekts (BookedMin, ExternalMin des Tages).
+        /// Stammt er von einem früheren Tag, kommt dessen Buchung zu den Buchungen des Tages dazu und das Projekt ggf. neu in die Zeilen.
+        /// </summary>
+        private static void BookReleased(SapDayResult day, IEnumerable<PoolItem> items)
+        {
+            foreach (var item in items)
+            {
+                var p = day.Projects.FirstOrDefault(x => string.Equals(x.Project, item.Project, StringComparison.OrdinalIgnoreCase));
+                if (p == null)
+                {
+                    p = new SapProjectResult { Project = item.Project, IsExternal = true };
+                    day.Projects.Add(p);
+                }
+                p.BookedMin += item.Minutes;
+                p.SurplusBookedMin += item.Minutes;
+                day.ExternalMin += item.Minutes;
+                if (!item.IsNew) day.SurplusReleasedMin += item.Minutes;
+                if (item.BookingId != 0 && !day.BookingIds.Contains(item.BookingId)) day.BookingIds.Add(item.BookingId);
+            }
+            day.Projects.Sort((x, y) =>
+            {
+                int c = y.IsExternal.CompareTo(x.IsExternal);
+                return c != 0 ? c : StringComparer.CurrentCultureIgnoreCase.Compare(x.Project, y.Project);
+            });
+        }
+
         /// <summary>Verrechnet einen Tag (Zerlegung in Abschnitte, Abdeckung, Überschuss-Speicher). <paramref name="pool"/> ist Ein- und Ausgabe.</summary>
-        private static SapDayResult ComputeDay(DayPlan plan, List<Entry> entries, ref double pool)
+        private static SapDayResult ComputeDay(DayPlan plan, List<Entry> entries, SurplusPool pool)
         {
             var day = new SapDayResult
             {
@@ -668,7 +769,7 @@ namespace Zeitmanagement.Helpers
                 HasOwnBookings = plan.HasOwn,
                 OwnStartMin = plan.OwnStartMin,
                 OwnEndMin = plan.OwnEndMin,
-                PoolStartMin = pool,
+                PoolStartMin = pool.Total,
                 CarriedInMin = plan.CarriedInMin,
                 CarriedOutMin = plan.CarriedOutMin,
                 AddedBreakMin = plan.AddedBreakMin,
@@ -711,9 +812,10 @@ namespace Zeitmanagement.Helpers
                 ProjectOf(e).RoundedUpMin += e.Padding;
                 day.RoundedUpMin += e.Padding;
                 day.GrossMin += len;
-                if (e.IsExternal) day.ExternalMin += len; else day.InternalGrossMin += len;
+                if (!e.IsExternal) day.InternalGrossMin += len; // die gebuchte externe Zeit (ExternalMin) ergibt sich unten aus den Abschnitten
             }
 
+            var released = new List<PoolItem>(); // Überschuss, der an diesem Tag mit interner Zeit verrechnet wird
             var bounds = entries.SelectMany(x => new[] { x.StartMin, x.EndMin }).Distinct().OrderBy(x => x).ToList();
             for (int b = 0; b + 1 < bounds.Count; b++)
             {
@@ -727,9 +829,27 @@ namespace Zeitmanagement.Helpers
                 var ext = active.Where(k => entries[k].IsExternal).ToList();
                 var inte = active.Where(k => !entries[k].IsExternal).ToList();
 
+                // Laufen mehrere externe Projekte parallel, trägt eins die reale Zeit (das mit den meisten Tagesstunden, bei Gleichstand
+                // das früher begonnene, dann das alphabetisch erste). Die Zeit der übrigen ist Überschuss: Sie wird nicht jetzt gebucht,
+                // sondern erst, wenn sie mit interner Zeit verrechnet oder der Tag um sie verlängert wird (am selben oder einem späteren Tag).
+                int carrier = ext.Count == 0 ? -1 : ext
+                    .OrderByDescending(k => projects[entries[k].Project].GrossMin)
+                    .ThenBy(k => entries[k].StartMin)
+                    .ThenBy(k => entries[k].Project, StringComparer.CurrentCultureIgnoreCase)
+                    .First();
                 foreach (var k in ext)
                 {
-                    ProjectOf(entries[k]).BookedMin += len;
+                    if (k == carrier)
+                    {
+                        ProjectOf(entries[k]).BookedMin += len;
+                        day.ExternalMin += len;
+                    }
+                    else
+                    {
+                        ProjectOf(entries[k]).SurplusDonatedMin += len;
+                        pool.Add(entries[k].Project, entries[k].BookingId, len);
+                        day.SurplusGeneratedMin += len;
+                    }
                     AddSegment(day, entries[k], laneOf[k], a, z, SapSegmentKind.External);
                 }
 
@@ -744,11 +864,7 @@ namespace Zeitmanagement.Helpers
 
                     double surplus = (ext.Count - 1) * len;
                     if (surplus > Eps)
-                    {
-                        pool += surplus;
-                        day.SurplusGeneratedMin += surplus;
                         day.SurplusSpans.Add(new SapSurplusSpan { StartMin = a, EndMin = z, Minutes = surplus });
-                    }
                 }
                 else if (inte.Count >= 1)
                 {
@@ -770,8 +886,8 @@ namespace Zeitmanagement.Helpers
                     }
 
                     double demand = inte.Count * len;
-                    double absorbed = Math.Min(pool, demand);
-                    pool -= absorbed;
+                    double absorbed = Math.Min(pool.Total, demand);
+                    released.AddRange(pool.Take(absorbed));
                     double perEntry = absorbed / inte.Count;       // Minuten pro interner Buchung
                     double split = a + perEntry;                    // Darstellung: erst verrechnet, dann gebucht
 
@@ -790,10 +906,11 @@ namespace Zeitmanagement.Helpers
                 }
             }
 
-            day.PoolEndMin = pool;
+            day.PoolEndMin = pool.Total;
             day.Projects.AddRange(projects.Values
                 .OrderByDescending(p => p.IsExternal)
                 .ThenBy(p => p.Project, StringComparer.CurrentCultureIgnoreCase));
+            BookReleased(day, released);
             return day;
         }
 

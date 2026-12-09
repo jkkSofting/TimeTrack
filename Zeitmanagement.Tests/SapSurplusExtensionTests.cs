@@ -241,6 +241,114 @@ namespace Zeitmanagement.Tests
             Assert.Equal(0, r.LeftoverMin);
         }
 
+        // ---------- Der Überschuss wird beim Verursacher gebucht, wenn er verrechnet wird ----------
+
+        /// <summary>Mo: A extern 10 h; B extern 1 Minute parallel, auf 15 Minuten aufgerundet = 15 min Überschuss auf einem vollen Tag.</summary>
+        private static SapBookingInput[] FullDayWithParallelProject(DateTime day)
+        {
+            return new[]
+            {
+                In("A", true, 8, 0, 18, 0, day),
+                In("B", true, 17, 0, 17, 1, day, 15)
+            };
+        }
+
+        [Fact]
+        public void Surplus_on_a_full_day_is_not_booked_on_that_day()
+        {
+            var r = SapBookingCalculator.Calculate(FullDayWithParallelProject(Mon));
+            var d = r.Days.Single();
+            Assert.Equal(15, d.SurplusGeneratedMin);
+            Assert.Equal(0, d.SurplusExtendedMin);
+            Assert.Equal(15, d.SurplusDeferredMin);
+            Assert.Equal(15, d.PoolEndMin);
+            Assert.Equal(600, d.ExternalMin);           // nur die reale Zeit von A, die 15 min von B stehen nicht im SAP
+            Assert.Equal(600, d.SapTotalMin);
+
+            var a = d.Projects.Single(p => p.Project == "A");
+            Assert.Equal(600, a.BookedMin);
+            var b = d.Projects.Single(p => p.Project == "B");
+            Assert.Equal(15, b.GrossMin);               // gearbeitet und aufgerundet
+            Assert.Equal(0, b.BookedMin);
+            Assert.Equal(15, b.SurplusDonatedMin);
+            Assert.Equal(15, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Deferred_surplus_is_booked_on_the_next_day_with_bookings_for_the_project_that_caused_it()
+        {
+            var tue = Mon.AddDays(1);
+            var inputs = FullDayWithParallelProject(Mon).Concat(new[] { In("C", true, 8, 0, 9, 0, tue) }).ToArray();
+            inputs[1].BookingId = 7;                    // B
+            var r = SapBookingCalculator.Calculate(inputs);
+            Assert.Equal(new[] { Mon, tue }, r.Days.Select(x => x.Date).ToArray());
+
+            var d = r.Days[1];
+            Assert.Equal(15, d.PoolStartMin);
+            Assert.Equal(15, d.SurplusReleasedMin);
+            Assert.Equal(15, d.SurplusExtendedMin);     // der Tag wird um den Überschuss verlängert
+            Assert.Equal(M(9, 15), d.SapEndMin);
+            Assert.Equal(75, d.ExternalMin);            // 1 h eigene Zeit + 15 min von B
+            Assert.Equal(75, d.SapTotalMin);
+            Assert.Equal(75, d.SapSpanMin);
+            var b = d.Projects.Single(p => p.Project == "B");
+            Assert.Equal(15, b.BookedMin);
+            Assert.Equal(15, b.SurplusBookedMin);
+            Assert.Equal(0, b.GrossMin);                // am Dienstag nicht gearbeitet
+            Assert.Contains(7, d.BookingIds);           // die Buchung von B vom Montag ist beim Dienstag dabei
+            Assert.Equal(0, r.LeftoverMin);
+
+            // über den Monat gerechnet wird nichts doppelt oder gar nicht gebucht
+            Assert.Equal(675, r.ExternalMin);           // 600 + 60 + 15
+            Assert.Equal(15, r.Projects.Single(p => p.Project == "B").BookedMin);
+        }
+
+        [Fact]
+        public void Deferred_surplus_replaces_free_internal_time_of_the_next_day()
+        {
+            var tue = Mon.AddDays(1);
+            var r = SapBookingCalculator.Calculate(FullDayWithParallelProject(Mon).Concat(new[] { In("D", false, 8, 0, 9, 0, tue) }).ToArray());
+            var d = r.Days[1];
+            Assert.Equal(15, d.CoveredBySurplusMin);
+            Assert.Equal(45, d.InternalBookedMin);
+            Assert.Equal(15, d.SurplusReleasedMin);
+            Assert.Equal(0, d.SurplusExtendedMin);
+            Assert.Equal(15, d.Projects.Single(p => p.Project == "B").BookedMin);
+            Assert.Equal(60, d.SapTotalMin);            // 45 min intern + 15 min B: genau die Anwesenheit des Tages
+            Assert.Equal(0, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Deferred_surplus_moves_on_over_another_full_day()
+        {
+            var r = SapBookingCalculator.Calculate(FullDayWithParallelProject(Mon).Concat(new[]
+            {
+                In("C", true, 8, 0, 18, 0, Mon.AddDays(1)),
+                In("D", true, 8, 0, 9, 0, Mon.AddDays(2))
+            }).ToArray());
+            Assert.Equal(600, r.Days[1].SapTotalMin);   // der Dienstag ist voll: nichts kommt dazu
+            Assert.Equal(0, r.Days[1].SurplusDeferredMin);    // am Dienstag nicht neu entstanden ...
+            Assert.Equal(15, r.Days[1].PoolEndMin);           // ... aber weitergetragen
+            Assert.Equal(15, r.Days[2].SurplusReleasedMin);
+            Assert.Equal(75, r.Days[2].SapTotalMin);
+        }
+
+        [Fact]
+        public void The_project_with_more_hours_that_day_carries_the_real_time_and_the_other_is_the_surplus()
+        {
+            var d = SapBookingCalculator.Calculate(new[]
+            {
+                In("Kurz", true, 8, 0, 9, 0),
+                In("Lang", true, 8, 0, 12, 0)
+            }).Days.Single();
+            Assert.Equal(60, d.SurplusGeneratedMin);
+            Assert.Equal(60, d.Projects.Single(p => p.Project == "Kurz").SurplusDonatedMin);
+            Assert.Equal(0, d.Projects.Single(p => p.Project == "Lang").SurplusDonatedMin);
+            Assert.Equal(240, d.Projects.Single(p => p.Project == "Lang").BookedMin);
+            Assert.Equal(60, d.Projects.Single(p => p.Project == "Kurz").BookedMin);   // am selben Tag durch die Verlängerung gebucht
+            Assert.Equal(300, d.SapTotalMin);
+        }
+
         [Fact]
         public void Surplus_that_finds_no_later_day_with_room_stays_overtime()
         {
