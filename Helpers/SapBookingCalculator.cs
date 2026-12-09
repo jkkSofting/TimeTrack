@@ -18,6 +18,11 @@ namespace Zeitmanagement.Helpers
         /// Aufrundung wird ans ENDE der Buchung gehängt (Start bleibt, Ende verlängert sich).
         /// </summary>
         public int RoundingMinutes { get; set; }
+        /// <summary>
+        /// Kennung der Buchung (Datenbank-Id; 0 = keine). Sie wird nur durchgereicht: <see cref="SapDayResult.BookingIds"/> nennt
+        /// pro Tag, welche Buchungen darin stecken, auch die von früheren Tagen übernommenen.
+        /// </summary>
+        public int BookingId { get; set; }
     }
 
     internal enum SapSegmentKind
@@ -163,6 +168,12 @@ namespace Zeitmanagement.Helpers
         public double TakenBreakMin { get; set; }
         /// <summary>Beginn und Ende des Tages wurden durch Übertrag, Pausenergänzung oder Verlängerung (Aufrundung, abgebauter Überschuss) angepasst.</summary>
         public bool IsAdjusted => CarriedInMin > 0.5 || CarriedOutMin > 0.5 || AddedBreakMin > 0.5 || RoundingExtendedMin > 0.5 || SurplusExtendedMin > 0.5;
+        /// <summary>
+        /// Kennungen (<see cref="SapBookingInput.BookingId"/>) aller Buchungen, die auf diesem Tag verrechnet wurden: die eigenen
+        /// und die von früheren Tagen übernommenen (Tagesgrenze, Wochenende, Feiertag, Urlaub). Eine Buchung, die über die
+        /// Tagesgrenze geteilt wurde, steht an beiden Tagen; was ganz auf einen späteren Tag wanderte, nur dort.
+        /// </summary>
+        public List<int> BookingIds { get; } = new List<int>();
         public List<SapSegment> Segments { get; } = new List<SapSegment>();
         public List<SapSurplusSpan> SurplusSpans { get; } = new List<SapSurplusSpan>();
         public List<SapProjectResult> Projects { get; } = new List<SapProjectResult>();
@@ -236,6 +247,7 @@ namespace Zeitmanagement.Helpers
             public int Padding => EndMin - RealEndMin;
             public bool Carried;
             public DateTime? CarriedFrom;
+            public int BookingId;
             public Entry Copy() { return (Entry)MemberwiseClone(); }
         }
 
@@ -665,6 +677,7 @@ namespace Zeitmanagement.Helpers
                 TakenBreakMin = plan.TakenBreakMin
             };
             day.CarriedInFrom.AddRange(plan.CarriedInFrom);
+            day.BookingIds.AddRange(entries.Where(e => e.BookingId != 0).Select(e => e.BookingId).Distinct());
             if (plan.AddedBreakMin > 0)
                 day.AddedBreakSpans.Add(new SapBreakSpan { StartMin = plan.AddedBreakStartMin, Minutes = plan.AddedBreakMin });
 
@@ -791,6 +804,7 @@ namespace Zeitmanagement.Helpers
             {
                 Project = x.Project,
                 IsExternal = x.IsExternal,
+                BookingId = x.BookingId,
                 StartMin = x.StartMin,
                 RealEndMin = x.EndMin,
                 EndMin = x.StartMin + rounded
