@@ -132,6 +132,7 @@
     <Compile Include="Helpers\WorkCalendar.cs" />
     <Compile Include="Helpers\SafeFile.cs" />
     <Compile Include="Helpers\SapBookingCalculator.cs" />
+    <Compile Include="Helpers\SapBookingTextBuilder.cs" />
     <Compile Include="Helpers\SessionActivityMonitor.cs" />
     <Compile Include="Helpers\SessionLockState.cs" />
     <Compile Include="Helpers\SingleInstanceGuard.cs" />

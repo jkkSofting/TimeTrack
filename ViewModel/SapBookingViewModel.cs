@@ -135,6 +135,7 @@ namespace Zeitmanagement.ViewModel
 
             var inputs = new List<SapBookingInput>();
             _projectRounding.Clear();
+            _bookingTexts.Clear();
             foreach (var e in db.GetTimeEntriesBetween(first.AddDays(-CarryLookbackDays), last))
             {
                 if (!TryParseMinutes(e.Startzeit, out var s) || !TryParseMinutes(e.Endzeit, out var en) || en <= s)
@@ -146,8 +147,10 @@ namespace Zeitmanagement.ViewModel
                     EndMin = en,
                     Project = e.Projektname,
                     IsExternal = e.IstExtern,
-                    RoundingMinutes = e.RundungMinuten
+                    RoundingMinutes = e.RundungMinuten,
+                    BookingId = e.Id
                 });
+                _bookingTexts[e.Id] = new SapBookingText { Date = e.Datum, StartMin = s, EndMin = en, Project = e.Projektname, Text = e.Beschreibung };
                 if (e.RundungMinuten > 0 && e.Projektname != null)
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
@@ -322,6 +325,14 @@ namespace Zeitmanagement.ViewModel
                 }
                 vm.UpdateBooked();
 
+                // Buchungstexte aller Buchungen des Tages, auch der von früheren Tagen übernommenen
+                var dayTexts = d.BookingIds.Where(_bookingTexts.ContainsKey).Select(id => _bookingTexts[id]).ToList();
+                vm.SetBookingTexts(
+                    SapBookingTextBuilder.Build(dayTexts, d.Date, false),
+                    SapBookingTextBuilder.Build(dayTexts, d.Date, true),
+                    SapBookingTextBuilder.CountWithText(dayTexts),
+                    dayTexts.Any(t => t.Date.Date != d.Date.Date));
+
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
                 if (d.CarriedInMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen ({CarryReasonOf(d.CarriedInFrom)})", TextBrush));
@@ -424,6 +435,9 @@ namespace Zeitmanagement.ViewModel
                 Kpis[i] = new SapKpiVM(kpi.Title, $"{Fmt(bookedMin)} / {Fmt(totalMin)}", kpi.Hint, kpi.Accent);
             }
         }
+
+        /// <summary>Buchungstexte der gelesenen Buchungen (auch der Tage vor dem Monat) nach Buchungs-Id, zum Kopieren je Tag.</summary>
+        private readonly Dictionary<int, SapBookingText> _bookingTexts = new Dictionary<int, SapBookingText>();
 
         private readonly Dictionary<string, string> _projectToKtr = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _projectRounding = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -703,6 +717,87 @@ namespace Zeitmanagement.ViewModel
         public void UpdateBooked()
         {
             AllBooked = Projects.Count > 0 && Projects.All(p => p.IsBooked);
+        }
+
+        // ---------- Buchungstexte kopieren ----------
+
+        private static readonly TimeSpan CopiedFlash = TimeSpan.FromMilliseconds(1200);
+
+        private string _plainTexts = string.Empty;
+        private string _detailedTexts = string.Empty;
+        private int _textCount;
+        private bool _hasForeignTexts;
+
+        /// <summary>Hat mindestens eine Buchung des Tages einen Text (sonst gibt es nichts zu kopieren).</summary>
+        public bool HasBookingTexts => _plainTexts.Length > 0;
+
+        /// <summary>Parameter: "plain" (nur die Texte) oder "detailed" (mit Uhrzeit und Projekt).</summary>
+        public DelegateCommand CopyTextsCommand { get; }
+
+        private bool _textsCopied;
+        /// <summary>Kurz true nach dem Kopieren, damit die View eine Rückmeldung zeigen kann.</summary>
+        public bool TextsCopied
+        {
+            get => _textsCopied;
+            private set
+            {
+                if (SetProperty(ref _textsCopied, value))
+                    RaisePropertyChanged(nameof(CopyTextsLabel));
+            }
+        }
+
+        public string CopyTextsLabel => _textsCopied ? "✓ Kopiert" : "Texte kopieren";
+
+        public string CopyTextsToolTip =>
+            "Linksklick: die Buchungstexte kopieren, eine Zeile je Buchung (" + _textCount + (_textCount == 1 ? " Buchung" : " Buchungen") + " mit Text)" + Environment.NewLine +
+            "Rechtsklick: mit Uhrzeit und Projekt kopieren" + Environment.NewLine +
+            (_hasForeignTexts ? "Enthält auch die Buchungen, die von früheren Tagen übernommen wurden." : "Alle Buchungen dieses Tages; Buchungen ohne Text fehlen.");
+
+        public SapDayVM()
+        {
+            CopyTextsCommand = new DelegateCommand(CopyTexts, _ => HasBookingTexts);
+        }
+
+        public void SetBookingTexts(string plain, string detailed, int count, bool hasForeign)
+        {
+            _plainTexts = plain ?? string.Empty;
+            _detailedTexts = detailed ?? string.Empty;
+            _textCount = count;
+            _hasForeignTexts = hasForeign;
+            RaisePropertyChanged(nameof(HasBookingTexts));
+            RaisePropertyChanged(nameof(CopyTextsToolTip));
+            CopyTextsCommand.RaiseCanExecuteChanged();
+        }
+
+        private DispatcherTimer _flashTimer;
+
+        private void CopyTexts(object which)
+        {
+            string text = (which as string) == "detailed" ? _detailedTexts : _plainTexts;
+            if (text.Length == 0) return;
+
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (Exception)
+            {
+                // Zwischenablage gerade von einem anderen Programm belegt: keine Rückmeldung zeigen.
+                return;
+            }
+
+            TextsCopied = true;
+            if (_flashTimer == null)
+            {
+                _flashTimer = new DispatcherTimer { Interval = CopiedFlash };
+                _flashTimer.Tick += (s, e) =>
+                {
+                    _flashTimer.Stop();
+                    TextsCopied = false;
+                };
+            }
+            _flashTimer.Stop();
+            _flashTimer.Start();
         }
     }
 }
