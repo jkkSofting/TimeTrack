@@ -363,4 +363,4 @@ MigrationBackup/
 FodyWeavers.xsd
 # Installer output: only the .exe installers are tracked, no stray build byproducts
 Installer/Output/*
-!Installer/Output/*.exe
+
