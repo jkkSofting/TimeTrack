@@ -14,19 +14,20 @@ namespace Zeitmanagement.Helpers
         public int StartMin { get; set; }
         public int EndMin { get; set; }
         public string Project { get; set; }
+        public bool IsExternal { get; set; }
         public string Text { get; set; }
     }
 
     /// <summary>
-    /// Baut den Text, den die SAP-Verrechnung für einen Tag in die Zwischenablage legt: die Buchungstexte aller Buchungen des
-    /// Tages, auch der von früheren Tagen übernommenen. Buchungen ohne Text fehlen. Die Reihenfolge ist die Zeit: erst die
-    /// früheren Tage, dann der Tag selbst, je Tag nach Beginn der Buchung.
+    /// Baut den Text, den die SAP-Verrechnung für die Zeile eines Kostenträgers an einem Tag in die Zwischenablage legt: die
+    /// Buchungstexte der Buchungen dieses Kostenträgers an dem Tag, auch der von früheren Tagen übernommenen. Buchungen ohne Text
+    /// fehlen. Die Reihenfolge ist die Zeit: erst die früheren Tage, dann der Tag selbst, je Tag nach Beginn der Buchung.
     /// </summary>
     internal static class SapBookingTextBuilder
     {
         private static readonly Regex LineBreaks = new Regex(@"\s*[\r\n]+\s*", RegexOptions.Compiled);
 
-        /// <param name="bookings">Alle Buchungen des Tages (eigene und übernommene).</param>
+        /// <param name="bookings">Die Buchungen des Kostenträgers an dem Tag (eigene und übernommene).</param>
         /// <param name="day">Der Tag der Karte: Buchungen von anderen Tagen bekommen in der ausführlichen Form das Datum vorangestellt.</param>
         /// <param name="detailed">
         /// false: nur die Texte, eine Zeile je Buchung (zum Einfügen in ein SAP-Feld).
