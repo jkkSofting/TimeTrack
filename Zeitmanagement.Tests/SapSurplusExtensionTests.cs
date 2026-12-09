@@ -7,9 +7,10 @@ using Zeitmanagement.Helpers;
 namespace Zeitmanagement.Tests
 {
     /// <summary>
-    /// Überschuss wird am selben Tag abgebaut, indem der Tag im SAP verlängert wird (SurplusExtendedMin), solange der Tag
-    /// höchstens 10 h Arbeit hat; die nötige Pause wird ergänzt. Außerdem: Buchungen am Wochenende werden nicht dort verrechnet,
-    /// sondern wie übertragene Zeit auf dem nächsten Arbeitstag, wo sie dessen Zeiten beeinflussen.
+    /// Überschuss wird abgebaut, indem der Tag im SAP verlängert wird (SurplusExtendedMin), solange der Tag höchstens 10 h
+    /// Arbeit hat; die nötige Pause wird ergänzt. Passt er nicht mehr hinein, wird er zum nächsten Tag mit eigenen Buchungen
+    /// weitergetragen. Außerdem: Buchungen am Wochenende werden nicht dort verrechnet, sondern wie übertragene Zeit auf dem
+    /// nächsten Arbeitstag mit eigenen Buchungen, wo sie dessen Zeiten beeinflussen.
     /// Pause: 30 min ab mehr als 360 min Arbeit, 45 min ab mehr als 540 min.
     /// </summary>
     public class SapSurplusExtensionTests
@@ -176,26 +177,107 @@ namespace Zeitmanagement.Tests
         // ---------- (4) Nur der Überschuss des Tages ----------
 
         [Fact]
-        public void Surplus_of_an_earlier_day_is_not_dissolved_by_extending_a_later_day()
+        public void Surplus_that_does_not_fit_on_a_full_day_is_carried_to_the_next_day_and_extends_it()
         {
             var r = SapBookingCalculator.Calculate(new[]
             {
-                In("A", true, 8, 0, 18, 0), In("B", true, 17, 0, 18, 0),   // Mo: 60 min Überschuss, kein Platz mehr
-                In("C", true, 8, 0, 9, 0, Mon.AddDays(1)),                  // Di: kein Überschuss, viel Platz
+                In("A", true, 8, 0, 18, 0), In("B", true, 17, 0, 18, 0),   // Mo: 10 h, 60 min Überschuss, kein Platz mehr
+                In("C", true, 8, 0, 9, 0, Mon.AddDays(1)),                  // Di: viel Platz
                 In("D", false, 8, 0, 9, 0, Mon.AddDays(2))                  // Mi: freie interne Zeit
             });
             Assert.Equal(3, r.Days.Count);
-            Assert.Equal(60, r.Days[0].PoolEndMin);
+
+            var mon = r.Days[0];
+            Assert.Equal(60, mon.SurplusGeneratedMin);
+            Assert.Equal(0, mon.SurplusExtendedMin);
+            Assert.Equal(60, mon.PoolEndMin);           // einen Tag weitergetragen
 
             var tue = r.Days[1];
             Assert.Equal(60, tue.PoolStartMin);
-            Assert.Equal(60, tue.PoolEndMin);
-            Assert.Equal(0, tue.SurplusExtendedMin);
-            Assert.False(tue.IsAdjusted);
+            Assert.Equal(0, tue.SurplusGeneratedMin);
+            Assert.Equal(60, tue.SurplusExtendedMin);   // der Dienstag wird um den weitergetragenen Überschuss verlängert
+            Assert.Equal(M(9, 0), tue.SurplusExtendedStartMin);
+            Assert.Equal(M(10, 0), tue.SapEndMin);
+            Assert.Equal(0, tue.PoolEndMin);
+            Assert.True(tue.IsAdjusted);
 
             var wed = r.Days[2];
-            Assert.Equal(60, wed.CoveredBySurplusMin);
-            Assert.Equal(0, wed.InternalBookedMin);
+            Assert.Equal(0, wed.CoveredBySurplusMin);   // der Überschuss ist schon abgebaut
+            Assert.Equal(60, wed.InternalBookedMin);
+            Assert.Equal(0, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Carried_surplus_is_absorbed_by_free_internal_time_of_the_next_day_first()
+        {
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 18, 0), In("B", true, 17, 0, 18, 0),   // Mo: 10 h, 60 min Überschuss
+                In("D", false, 8, 0, 9, 0, Mon.AddDays(1))                  // Di: nur freie interne Zeit
+            });
+            var tue = r.Days[1];
+            Assert.Equal(60, tue.CoveredBySurplusMin);
+            Assert.Equal(0, tue.InternalBookedMin);
+            Assert.Equal(0, tue.SurplusExtendedMin);
+            Assert.False(tue.IsAdjusted);
+            Assert.Equal(0, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Surplus_moves_on_over_days_without_bookings_and_over_another_full_day()
+        {
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 18, 0), In("B", true, 17, 0, 18, 0),   // Mo: 10 h, 60 min Überschuss
+                // Di: keine Buchung
+                In("C", true, 8, 0, 18, 0, Mon.AddDays(2)),                 // Mi: ebenfalls schon 10 h
+                In("D", true, 8, 0, 9, 0, Mon.AddDays(3))                   // Do: Platz
+            });
+            Assert.Equal(new[] { Mon, Mon.AddDays(2), Mon.AddDays(3) }, r.Days.Select(d => d.Date).ToArray());
+            Assert.Equal(60, r.Days[1].PoolStartMin);
+            Assert.Equal(0, r.Days[1].SurplusExtendedMin);
+            Assert.Equal(60, r.Days[1].PoolEndMin);
+            Assert.Equal(60, r.Days[2].SurplusExtendedMin);
+            Assert.Equal(0, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Surplus_that_finds_no_later_day_with_room_stays_overtime()
+        {
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 18, 0), In("B", true, 17, 0, 18, 0)
+            });
+            Assert.Equal(60, r.LeftoverMin);
+        }
+
+        [Fact]
+        public void Ten_hours_of_external_work_pushes_weekend_carry_and_surplus_one_day_further()
+        {
+            // Sa 4 h extern. Mo: 10 h extern, davon 1 h parallel (60 min Überschuss): der Tag ist voll, also geht der
+            // Wochenendübertrag und der Überschuss auf den Dienstag (1 h eigene Zeit) und verlängert ihn dort
+            var sat = Mon.AddDays(5);
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("W", true, 8, 0, 12, 0, sat),
+                In("A", true, 8, 0, 18, 0, NextMon), In("B", true, 17, 0, 18, 0, NextMon),
+                In("C", true, 8, 0, 9, 0, NextMon.AddDays(1))
+            });
+            Assert.Equal(new[] { NextMon, NextMon.AddDays(1) }, r.Days.Select(d => d.Date).ToArray());
+
+            var mon = r.Days[0];
+            Assert.Equal(0, mon.CarriedInMin);
+            Assert.Equal(240, mon.CarriedOutMin);
+            Assert.Equal(0, mon.SurplusExtendedMin);
+            Assert.Equal(60, mon.PoolEndMin);
+            Assert.Equal(M(18, 45), mon.SapEndMin);
+
+            var tue = r.Days[1];
+            Assert.Equal(240, tue.CarriedInMin);
+            Assert.Equal(new[] { sat }, tue.CarriedInFrom.ToArray());
+            Assert.Equal(60, tue.SurplusExtendedMin);
+            Assert.Equal(M(13, 0), tue.SurplusExtendedStartMin);   // 09:00 + 4 h Übertrag
+            Assert.Equal(M(14, 0), tue.SapEndMin);
             Assert.Equal(0, r.LeftoverMin);
         }
 
@@ -290,16 +372,27 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void A_weekend_without_other_work_leaves_a_monday_with_only_carried_time_that_starts_when_the_weekend_work_started()
+        public void A_weekend_without_a_later_day_with_bookings_creates_no_day_of_only_carried_time()
         {
-            var d = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 12, 0, Sat) }).Days.Single();
-            Assert.Equal(NextMon, d.Date);
-            Assert.False(d.HasOwnBookings);
-            Assert.Equal(0, d.OwnSpanMin);
-            Assert.Equal(M(8, 0), d.FirstStartMin);
-            Assert.Equal(M(12, 0), d.SapEndMin);
+            var r = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 12, 0, Sat) });
+            Assert.Empty(r.Days);
+            Assert.Equal(0, r.ExternalMin);
+        }
+
+        [Fact]
+        public void Weekend_time_waits_for_the_next_day_with_bookings_even_if_monday_is_empty()
+        {
+            var tue = NextMon.AddDays(1);
+            var d = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 12, 0, Sat),
+                In("B", true, 8, 0, 9, 0, tue)
+            }).Days.Single();
+            Assert.Equal(tue, d.Date);
             Assert.Equal(240, d.CarriedInMin);
-            Assert.Equal(240, d.ExternalMin);
+            Assert.Equal(300, d.ExternalMin);
+            Assert.Equal(M(8, 0), d.FirstStartMin);
+            Assert.Equal(M(13, 0), d.SapEndMin);
         }
 
         [Fact]
@@ -308,13 +401,14 @@ namespace Zeitmanagement.Tests
             var d = SapBookingCalculator.Calculate(new[]
             {
                 In("A", true, 8, 0, 10, 0, Sat),
-                In("B", true, 9, 0, 10, 0, Sun)
+                In("B", true, 9, 0, 10, 0, Sun),
+                In("C", true, 8, 0, 9, 0, NextMon)
             }).Days.Single();
             Assert.Equal(NextMon, d.Date);
             Assert.Equal(new[] { Sat, Sun }, d.CarriedInFrom.ToArray());
-            Assert.Equal(180, d.ExternalMin);
+            Assert.Equal(240, d.ExternalMin);
             Assert.Equal(M(8, 0), d.FirstStartMin);
-            Assert.Equal(M(11, 0), d.SapEndMin);        // Sonntag hinter dem Samstag
+            Assert.Equal(M(12, 0), d.SapEndMin);        // 09:00 hinter der eigenen Buchung: erst der Samstag, dann der Sonntag
         }
 
         [Fact]
@@ -339,7 +433,11 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Weekend_booking_keeps_its_rounding()
         {
-            var d = SapBookingCalculator.Calculate(new[] { In("A", false, 9, 0, 9, 10, Sat, 15) }).Days.Single();
+            var d = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", false, 9, 0, 9, 10, Sat, 15),
+                In("B", true, 8, 0, 9, 0, NextMon)
+            }).Days.Single();
             Assert.Equal(NextMon, d.Date);
             Assert.Equal(5, d.RoundedUpMin);
             Assert.Equal(15, d.InternalBookedMin);
@@ -351,7 +449,7 @@ namespace Zeitmanagement.Tests
         public void Weekend_booking_at_month_end_is_settled_in_the_next_month()
         {
             var sat = new DateTime(2026, 10, 31);
-            var inputs = new[] { In("A", true, 8, 0, 12, 0, sat) };
+            var inputs = new[] { In("A", true, 8, 0, 12, 0, sat), In("B", true, 8, 0, 9, 0, new DateTime(2026, 11, 2)) };
 
             Assert.Empty(SapBookingCalculator.Calculate(inputs, new DateTime(2026, 10, 1)).Days);
 
@@ -363,15 +461,25 @@ namespace Zeitmanagement.Tests
         // ---------- (7) Feiertage und Urlaub ----------
 
         [Fact]
-        public void Booking_on_a_holiday_is_settled_on_the_next_possible_day()
+        public void Booking_on_a_holiday_is_settled_on_the_next_day_with_bookings()
         {
-            var d = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 12, 0) }, null, x => x == Mon).Days.Single();
+            var d = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 12, 0),
+                In("B", true, 8, 0, 9, 0, Mon.AddDays(1))
+            }, null, x => x == Mon).Days.Single();
             Assert.Equal(Mon.AddDays(1), d.Date);
-            Assert.False(d.HasOwnBookings);
+            Assert.True(d.HasOwnBookings);
             Assert.Equal(240, d.CarriedInMin);
             Assert.Equal(new[] { Mon }, d.CarriedInFrom.ToArray());
             Assert.Equal(M(8, 0), d.FirstStartMin);
-            Assert.Equal(M(12, 0), d.SapEndMin);
+            Assert.Equal(M(13, 0), d.SapEndMin);
+        }
+
+        [Fact]
+        public void Booking_on_a_holiday_without_a_later_day_with_bookings_is_not_settled()
+        {
+            Assert.Empty(SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 12, 0) }, null, x => x == Mon).Days);
         }
 
         [Fact]
@@ -398,12 +506,18 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void Holiday_booking_is_split_over_the_following_days_by_the_day_limit()
+        public void Holiday_booking_is_split_over_the_following_days_with_bookings_by_the_day_limit()
         {
-            // Feiertag mit 11 h: der Dienstag nimmt 10 h auf, der Mittwoch den Rest
-            var r = SapBookingCalculator.Calculate(new[] { In("A", true, 8, 0, 19, 0) }, null, x => x == Mon);
+            // Feiertag mit 11 h; Di und Mi je 1 h eigene Zeit: der Dienstag nimmt bis 10 h Arbeit auf, der Mittwoch den Rest
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, 8, 0, 19, 0),
+                In("B", true, 8, 0, 9, 0, Mon.AddDays(1)),
+                In("C", true, 8, 0, 9, 0, Mon.AddDays(2))
+            }, null, x => x == Mon);
             Assert.Equal(new[] { Mon.AddDays(1), Mon.AddDays(2) }, r.Days.Select(d => d.Date).ToArray());
-            Assert.Equal(new double[] { 600, 60 }, r.Days.Select(d => d.ExternalMin).ToArray());
+            Assert.Equal(new double[] { 600, 180 }, r.Days.Select(d => d.ExternalMin).ToArray());
+            Assert.Equal(new double[] { 540, 120 }, r.Days.Select(d => d.CarriedInMin).ToArray());
         }
     }
 }

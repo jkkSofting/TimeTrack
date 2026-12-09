@@ -292,30 +292,17 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void Rounding_over_the_ten_hour_limit_moves_the_rest_to_the_next_workday_and_extends_it()
+        public void Rounding_over_the_ten_hour_limit_carries_the_rest_out_and_adds_the_break()
         {
+            // ohne späteren Tag mit Buchungen bleibt der Rest unverrechnet; es entsteht kein Tag nur aus aufgerundeter Zeit
             var r = SapBookingCalculator.Calculate(Limit(Mon));
-            Assert.Equal(new[] { Mon, Mon.AddDays(1) }, r.Days.Select(d => d.Date).ToArray());
-
-            var d1 = r.Days[0];
+            var d1 = r.Days.Single();
             Assert.Equal(14, d1.CarriedOutMin);
             Assert.Equal(599, d1.ExternalMin);
             Assert.Equal(1, d1.InternalBookedMin);
             Assert.Equal(45, d1.AddedBreakMin);         // 10 h ohne Pause
             Assert.Equal(M(18, 45), d1.SapEndMin);
             Assert.Equal(0, d1.RoundingExtendedMin);
-
-            var d2 = r.Days[1];
-            Assert.Equal(14, d2.CarriedInMin);
-            Assert.Equal(new[] { Mon }, d2.CarriedInFrom.ToArray());
-            Assert.False(d2.HasOwnBookings);
-            Assert.Equal(0, d2.OwnSpanMin);
-            Assert.Equal(M(8, 0), d2.FirstStartMin);    // Tagesbeginn des Quelltags
-            Assert.Equal(14, d2.InternalBookedMin);
-            Assert.Equal(14, d2.RoundingExtendedMin);   // nur aufgerundete Zeit, keine reale Anwesenheit
-            Assert.Equal(M(8, 14), d2.SapEndMin);
-            Assert.Equal(14, d2.SapSpanMin);
-            Assert.Equal(0, d2.SpanMin);
         }
 
         [Fact]
@@ -353,11 +340,11 @@ namespace Zeitmanagement.Tests
         public void Rounding_overflow_from_friday_goes_to_monday()
         {
             var fri = Mon.AddDays(4);
-            var r = SapBookingCalculator.Calculate(Limit(fri));
+            var r = SapBookingCalculator.Calculate(Limit(fri).Concat(new[] { In("C", true, 8, 0, 9, 0, 0, Mon.AddDays(7)) }).ToArray());
             Assert.Equal(new[] { fri, Mon.AddDays(7) }, r.Days.Select(d => d.Date).ToArray());
             Assert.Equal(DayOfWeek.Monday, r.Days[1].Date.DayOfWeek);
             Assert.Equal(14, r.Days[1].CarriedInMin);
-            Assert.Equal(M(8, 14), r.Days[1].SapEndMin);
+            Assert.Equal(M(9, 14), r.Days[1].SapEndMin);
         }
 
         [Fact]
@@ -366,28 +353,32 @@ namespace Zeitmanagement.Tests
             var fri = Mon.AddDays(4);
             // Mo 16. Feiertag, Di 17. Urlaub -> Mi 18.
             Func<DateTime, bool> blocked = d => d == Mon.AddDays(7) || d == Mon.AddDays(8);
-            var r = SapBookingCalculator.Calculate(Limit(fri), null, blocked);
+            var r = SapBookingCalculator.Calculate(Limit(fri).Concat(new[] { In("C", true, 8, 0, 9, 0, 0, Mon.AddDays(9)) }).ToArray(), null, blocked);
             Assert.Equal(new[] { fri, Mon.AddDays(9) }, r.Days.Select(d => d.Date).ToArray());
             Assert.Equal(14, r.Days[1].CarriedInMin);
-            Assert.Equal(M(8, 14), r.Days[1].SapEndMin);
+            Assert.Equal(M(9, 14), r.Days[1].SapEndMin);
         }
 
         [Fact]
         public void Rounding_overflow_is_split_over_several_days()
         {
-            // extern 00:00-19:59 (1199) + intern 19:59-20:00 -> 20:14: 1214 min = 600 + 600 + 14
+            // extern 00:00-19:59 (1199) + intern 19:59-20:00 -> 20:14: 1214 min = 600 + 614.
+            // Di und Mi haben je 1 h eigene Zeit: der Dienstag nimmt bis 10 h Arbeit auf (540 min Übertrag), der Rest (74 min,
+            // darunter die 14 min Aufrundung) geht auf den Mittwoch
             var r = SapBookingCalculator.Calculate(new[]
             {
                 In("A", true, 0, 0, 19, 59),
-                In("B", false, 19, 59, 20, 0, 15)
+                In("B", false, 19, 59, 20, 0, 15),
+                In("C", true, 8, 0, 9, 0, 0, Mon.AddDays(1)),
+                In("D", true, 8, 0, 9, 0, 0, Mon.AddDays(2))
             });
             Assert.Equal(new[] { Mon, Mon.AddDays(1), Mon.AddDays(2) }, r.Days.Select(d => d.Date).ToArray());
-            Assert.Equal(new double[] { 600, 600, 14 }, r.Days.Select(d => d.GrossMin).ToArray());
-            Assert.Equal(new double[] { 0, 600, 14 }, r.Days.Select(d => d.CarriedInMin).ToArray());
-            Assert.Equal(new double[] { 614, 14, 0 }, r.Days.Select(d => d.CarriedOutMin).ToArray());
-            Assert.Equal(M(0, 14), r.Days[2].SapEndMin);
+            Assert.Equal(new double[] { 600, 600, 134 }, r.Days.Select(d => d.GrossMin).ToArray());
+            Assert.Equal(new double[] { 0, 540, 74 }, r.Days.Select(d => d.CarriedInMin).ToArray());
+            Assert.Equal(new double[] { 614, 74, 0 }, r.Days.Select(d => d.CarriedOutMin).ToArray());
+            Assert.Equal(M(10, 14), r.Days[2].SapEndMin);
             Assert.Equal(14, r.Days[2].RoundingExtendedMin);
-            Assert.Equal(1214, r.GrossMin);
+            Assert.Equal(1334, r.GrossMin);             // 1214 + 2 * 60
         }
 
         // ---------- (6) Brutto-Invariante und Monatsparameter ----------
@@ -411,13 +402,14 @@ namespace Zeitmanagement.Tests
         public void Month_scope_applies_carry_from_the_previous_month()
         {
             var fri = new DateTime(2026, 10, 30);
-            var r = SapBookingCalculator.Calculate(Limit(fri), new DateTime(2026, 11, 1));
+            var inputs = Limit(fri).Concat(new[] { In("C", true, 8, 0, 9, 0, 0, new DateTime(2026, 11, 2)) }).ToArray();
+            var r = SapBookingCalculator.Calculate(inputs, new DateTime(2026, 11, 1));
             var d = r.Days.Single();
             Assert.Equal(new DateTime(2026, 11, 2), d.Date);
             Assert.Equal(14, d.CarriedInMin);
-            Assert.Equal(14, d.GrossMin);
+            Assert.Equal(74, d.GrossMin);
             Assert.Equal(14, d.InternalBookedMin);
-            Assert.Equal(M(8, 14), d.SapEndMin);
+            Assert.Equal(M(9, 14), d.SapEndMin);
         }
 
         [Fact]

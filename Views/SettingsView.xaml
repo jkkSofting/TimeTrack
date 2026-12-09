@@ -401,7 +401,7 @@
                                             Style="{StaticResource Text.Body}"
                                             Text="Bundesland" />
                                     </DockPanel>
-                                    <TextBlock Style="{StaticResource Hint}" Text="Bestimmt die gesetzlichen Feiertage. Wochenenden, Feiertage und Urlaub verrechnet die SAP-Verrechnung nicht: Buchungen von diesen Tagen und Arbeitszeit über 10 Stunden wandern auf den nächsten Arbeitstag. Wird sofort gespeichert." />
+                                    <TextBlock Style="{StaticResource Hint}" Text="Bestimmt die gesetzlichen Feiertage. Wochenenden, Feiertage und Urlaub verrechnet die SAP-Verrechnung nicht: Buchungen von diesen Tagen und Arbeitszeit über 10 Stunden wandern auf den nächsten Arbeitstag, an dem du Buchungen hast. Wird sofort gespeichert." />
                                 </StackPanel>
                             </Border>
 

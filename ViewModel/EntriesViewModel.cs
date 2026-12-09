@@ -743,7 +743,7 @@ namespace Zeitmanagement.ViewModel
                 sb.Append($"\nVon Vortagen übernommen: +{(int)Math.Round(d.CarriedInMin)} min" + (from.Length > 0 ? $" ({from})" : string.Empty));
             }
             if (d.CarriedOutMin > 0.5)
-                sb.Append($"\nTagesgrenze 10 h: {(int)Math.Round(d.CarriedOutMin)} min auf den nächsten Arbeitstag übertragen");
+                sb.Append($"\nTagesgrenze 10 h: {(int)Math.Round(d.CarriedOutMin)} min auf den nächsten Arbeitstag mit Buchungen übertragen");
             sb.Append("\nGestrichelt: Zeit, die nur im SAP dazukommt; die Buchungen bleiben unverändert.");
             return sb.ToString();
         }

@@ -182,11 +182,11 @@ namespace Zeitmanagement.ViewModel
             if (r.RoundingExtendedMin > 0.5)
                 Kpis.Add(new SapKpiVM("Tag verlängert", Fmt(r.RoundingExtendedMin), "aufgerundete Zeit, die im SAP gebucht werden muss: nicht mehr als anwesend", RoundedBrush));
             if (r.SurplusExtendedMin > 0.5)
-                Kpis.Add(new SapKpiVM("Überschuss abgebaut", Fmt(r.SurplusExtendedMin), "am selben Tag durch Verlängerung des Tages im SAP: wird nicht zu Überstunden", SurplusBrush));
+                Kpis.Add(new SapKpiVM("Überschuss abgebaut", Fmt(r.SurplusExtendedMin), "durch Verlängerung des Tages im SAP (am selben oder nächsten Arbeitstag mit Buchungen): wird nicht zu Überstunden", SurplusBrush));
             if (r.RoundedUpMin > 0.5)
                 Kpis.Add(new SapKpiVM("Aufgerundet", Fmt(r.RoundedUpMin), "durch die Rundung der Projekte dazugekommen", RoundedBrush));
             if (r.CarriedOutMin > 0.5)
-                Kpis.Add(new SapKpiVM("Übertragen", Fmt(r.CarriedOutMin), "über 10 h am Tag: auf den Folgetag gerechnet", TextBrush));
+                Kpis.Add(new SapKpiVM("Übertragen", Fmt(r.CarriedOutMin), "über 10 h am Tag: auf den nächsten Arbeitstag mit Buchungen gerechnet", TextBrush));
             Kpis.Add(new SapKpiVM("Extern", Fmt(r.ExternalMin), "vom Kunden bezahlt, wird voll gebucht", ExternalBrush));
             Kpis.Add(new SapKpiVM("Intern (Buchungen)", Fmt(r.InternalGrossMin), "alle internen Buchungen brutto", InternalBookedBrush));
             Kpis.Add(new SapKpiVM("Gedeckt durch Extern", Fmt(r.CoveredByExternalMin), "intern, parallel zu extern: entfällt", CoveredExternalBrush));
@@ -204,18 +204,18 @@ namespace Zeitmanagement.ViewModel
             if (!HasDays)
                 StatusNote = "In diesem Monat gibt es keine Buchungen.";
             else if (r.LeftoverMin < 0.5)
-                StatusNote = "Der gesamte Überschuss konnte mit internen Zeiten verrechnet oder am selben Tag abgebaut werden.";
+                StatusNote = "Der gesamte Überschuss konnte mit internen Zeiten verrechnet oder durch längere Tage im SAP abgebaut werden.";
             else if (monthOpen)
-                StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss sind noch gespeichert. Er wird mit weiteren internen Zeiten verrechnet; " +
-                             "was am Monatsende übrig bleibt, sind Überstunden.";
+                StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss sind noch gespeichert. Er wird am nächsten Arbeitstag mit Buchungen mit freier interner Zeit verrechnet " +
+                             "oder verlängert diesen Tag; was am Monatsende übrig bleibt, sind Überstunden.";
             else
-                StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss ließen sich bis zum Monatsende nicht mehr mit internen Zeiten verrechnen " +
-                             "und sind tatsächliche Überstunden.";
+                StatusNote = $"{Fmt(r.LeftoverMin)} Überschuss ließen sich bis zum Monatsende weder mit internen Zeiten verrechnen " +
+                             "noch durch längere Tage abbauen und sind tatsächliche Überstunden.";
 
             if (r.SurplusExtendedMin > 0.5)
-                StatusNote += $" {Fmt(r.SurplusExtendedMin)} Überschuss wurden am selben Tag abgebaut: Die Tage sind im SAP entsprechend länger (höchstens 10 Stunden Arbeit plus Pause).";
+                StatusNote += $" {Fmt(r.SurplusExtendedMin)} Überschuss wurden abgebaut: Die Tage sind im SAP entsprechend länger (höchstens 10 Stunden Arbeit plus Pause). Passte er an einem Tag nicht mehr hinein, wurde er zum nächsten Arbeitstag mit Buchungen weitergetragen.";
             if (r.CarriedOutMin > 0.5)
-                StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Tag übertragen; die Tageskarten zeigen die angepassten Zeiten.";
+                StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Arbeitstag mit Buchungen übertragen; die Tageskarten zeigen die angepassten Zeiten.";
             if (r.RoundingExtendedMin > 0.5)
                 StatusNote += $" {Fmt(r.RoundingExtendedMin)} aufgerundete Zeit müssen im SAP gebucht werden und verlängern deshalb die Tage, damit nicht mehr gebucht wird als anwesend.";
             if (r.RoundedUpMin > 0.5)
@@ -294,7 +294,8 @@ namespace Zeitmanagement.ViewModel
                         Width = Math.Max(2, X(d.SurplusExtendedStartMin + d.SurplusExtendedMin) - X(d.SurplusExtendedStartMin)),
                         Height = d.LaneCount * LaneHeight - 2,
                         Brush = SurplusBrush,
-                        ToolTip = $"Überschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min\nTag im SAP verlängert, damit nicht mehr gebucht wird als anwesend (höchstens 10 h Arbeit)"
+                        ToolTip = $"Überschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min\nTag im SAP verlängert, damit nicht mehr gebucht wird als anwesend (höchstens 10 h Arbeit)" +
+                                  (d.PoolStartMin > 0.5 ? $"\nDavon {Fmt(d.PoolStartMin)} von früheren Tagen weitergetragen" : string.Empty)
                     });
                 }
                 foreach (var sp in d.SurplusSpans)
@@ -330,19 +331,21 @@ namespace Zeitmanagement.ViewModel
                     vm.Lines.Add(new SapLineVM($"+{ext} min aufgerundete Zeit im SAP zu buchen: Tag um {ext} min verlängert", RoundedBrush));
                 }
                 if (d.CarriedOutMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über 10 h Tagesgrenze: auf den nächsten Tag übertragen", TextBrush));
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über 10 h Tagesgrenze: auf den nächsten Arbeitstag mit Buchungen übertragen", TextBrush));
                 if (d.AddedBreakMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{(int)Math.Round(d.AddedBreakMin)} min Pause ergänzt (nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min): Ende entsprechend später", DiscardedBrush));
                 if (d.CoveredByExternalMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredByExternalMin)} intern parallel zu externer Arbeit: entfällt im SAP", CoveredExternalBrush));
                 if (d.SurplusGeneratedMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.SurplusGeneratedMin)} Überschuss, weil mehrere externe Projekte parallel liefen: kommt in den Speicher", SurplusBrush));
+                if (d.PoolStartMin > 0.5)
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.PoolStartMin)} Überschuss von früheren Tagen weitergetragen (dort war der Tag schon voll)", SurplusBrush));
                 if (d.CoveredBySurplusMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredBySurplusMin)} freie interne Zeit mit gespeichertem Überschuss verrechnet: entfällt im SAP", CoveredSurplusBrush));
                 if (d.SurplusExtendedMin > 0.5)
                 {
                     int ext = (int)Math.Round(d.SurplusExtendedMin);
-                    vm.Lines.Add(new SapLineVM($"−{ext} min Überschuss am selben Tag abgebaut: Tag im SAP um {ext} min verlängert (höchstens 10 h Arbeit)", SurplusBrush));
+                    vm.Lines.Add(new SapLineVM($"−{ext} min Überschuss abgebaut: Tag im SAP um {ext} min verlängert (höchstens 10 h Arbeit)", SurplusBrush));
                 }
                 if (d.DiscardedMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.DiscardedMin)} parallele interne Zeit des Projekts mit mehr Tagesstunden: verworfen, zählt nicht", DiscardedBrush));
