@@ -151,7 +151,16 @@ if (-not (Test-Path $installerExePath)) {
 Push-Location $repoRoot
 try {
     Invoke-NativeCommand -FilePath "git" -ArgumentList @("add", "Properties/AssemblyInfo.cs", "Installer/installer.iss", "Helpers/Changelog.cs") -StepName "git add"
-    Invoke-NativeCommand -FilePath "git" -ArgumentList @("commit", "-m", "Bump version to $Version") -StepName "git commit"
+    $stagedFiles = & git diff --cached --name-only
+    if ($LASTEXITCODE -ne 0) {
+        throw "Gestagte Aenderungen konnten nicht geprueft werden (Exit code $LASTEXITCODE)."
+    }
+    if ($stagedFiles) {
+        Invoke-NativeCommand -FilePath "git" -ArgumentList @("commit", "-m", "Bump version to $Version") -StepName "git commit"
+    }
+    else {
+        Write-Host "==> Keine Aenderungen zum Committen; Versions-Commit uebersprungen" -ForegroundColor DarkGray
+    }
     Invoke-NativeCommand -FilePath "git" -ArgumentList @("tag", "-a", $Version, "-m", "TimeTrack $Version") -StepName "git tag"
     Invoke-NativeCommand -FilePath "git" -ArgumentList @("push", $pushUrl, "main") -StepName "git push main"
     Invoke-NativeCommand -FilePath "git" -ArgumentList @("push", $pushUrl, $Version) -StepName "git push tag"

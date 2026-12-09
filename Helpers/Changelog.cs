@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -53,7 +53,7 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
-            new ChangelogRelease("2026.49.1", new DateTime(2026, 12, 9), "Rundung verlängert den Tag statt ihn zu überbuchen",
+            new ChangelogRelease("2026.49.1", new DateTime(2026, 11, 30), "Rundung verlängert den Tag statt ihn zu überbuchen",
                 Neu("Im SAP wird nie mehr gebucht, als du anwesend warst. Muss aufgerundete Zeit gebucht werden und passt sie nicht in deine Arbeitszeit, verlängert sie den Tag. Fehlt dadurch die gesetzliche Pause, wird sie bei Bedarf ergänzt. Ein Tag wird dabei höchstens 10 Stunden lang, alles darüber wandert wie bisher auf den nächsten Arbeitstag."),
                 Neu("Aufrundung, die durch externe Zeit oder den Überschuss-Speicher gedeckt ist, ändert nichts: Sie muss nicht gebucht werden und verlängert den Tag deshalb nicht."),
                 Neu("Die Tageskarten zeigen zuerst deine tatsächlich gebuchte Zeit („Gebucht“). Ist der Tag im SAP anders, steht darunter hervorgehoben die neue Zeit „Im SAP“ mit Ende und Dauer. Tage, an denen nur übernommene Zeit liegt, sagen „keine eigenen Buchungen“."),

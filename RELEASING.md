@@ -31,6 +31,8 @@ Das Skript bricht ab, wenn `Helpers/Changelog.cs` keinen Eintrag für die Versio
 Schritt 0), setzt das Datum dieses Eintrags auf den Release-Tag und erzeugt ohne `-Notes` die
 Release-Notes auf GitHub aus dem Eintrag. Es bricht außerdem **vor dem Build** ab, wenn das
 Release-Repo noch keinen Commit hat (siehe „Einmalig“ unten).
+Sind Version und Releasedatum bereits im aktuellen Commit enthalten, überspringt es den leeren
+Versions-Commit und fährt mit Tag und Veröffentlichung fort.
 
 Voraussetzungen: Visual Studio (MSBuild), Inno Setup 6 (`ISCC.exe`), und ein im Git Credential
 Manager gecachter GitHub-Login für `jkkSofting` mit Schreibrechten auf **beide** Repos (wird per
