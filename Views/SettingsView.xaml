@@ -378,15 +378,35 @@
                         </StackPanel>
                     </Border>
 
-                    <!--  Arbeitskalender: Bundesland und Urlaub  -->
+                    <!--  Arbeitszeit und Arbeitskalender: Wochenstunden, Bundesland und Urlaub  -->
                     <Border Style="{StaticResource SettingsCard}">
                         <StackPanel>
                             <StackPanel Style="{StaticResource CardHeader}">
                                 <TextBlock Style="{StaticResource CardIcon}" Text="&#xE787;" />
-                                <TextBlock Style="{StaticResource Text.Section}" Text="Feiertage &amp; Urlaub" />
+                                <TextBlock Style="{StaticResource Text.Section}" Text="Arbeitszeit &amp; Kalender" />
                             </StackPanel>
 
                             <Border BorderThickness="0" Style="{StaticResource SettingRow}">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource Text.Body}"
+                                            Text="Höchstens" />
+                                        <TextBox
+                                            Margin="8,0"
+                                            Style="{StaticResource NumberBox}"
+                                            Text="{Binding MaxWeekHours, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource Text.Body}"
+                                            Text="Arbeitsstunden pro Woche" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Was in der SAP-Verrechnung über diese Stunden pro Woche (Montag bis Sonntag, ohne Pausen) hinausgeht, wird am Freitag bzw. am letzten Arbeitstag abgeschnitten und auf den nächsten Tag mit Buchungen gerechnet. Standard: 48. Wird mit „Speichern“ übernommen." />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingRow}">
                                 <StackPanel>
                                     <DockPanel>
                                         <ComboBox

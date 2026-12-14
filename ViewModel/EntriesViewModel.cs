@@ -704,7 +704,7 @@ namespace Zeitmanagement.ViewModel
                 var month = new DateTime(date.Year, date.Month, 1);
                 var last = month.AddMonths(1).AddDays(-1);
                 var inputs = new List<SapBookingInput>();
-                foreach (var e in db.GetTimeEntriesBetween(month.AddDays(-SapBookingViewModel.CarryLookbackDays), last))
+                foreach (var e in db.GetTimeEntriesBetween(SapBookingViewModel.CarryStart(month), last))
                 {
                     if (!TryParseTime(e.Startzeit, out var s) || !TryParseTime(e.Endzeit, out var en) || en <= s)
                         continue;
@@ -718,7 +718,7 @@ namespace Zeitmanagement.ViewModel
                         RoundingMinutes = e.RundungMinuten
                     });
                 }
-                var result = SapBookingCalculator.Calculate(inputs, month, db.GetWorkCalendar().IsNonWorkingDay);
+                var result = SapBookingCalculator.Calculate(inputs, month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours());
                 return result.Days.FirstOrDefault(d => d.Date.Date == date.Date);
             }
             catch (Exception)

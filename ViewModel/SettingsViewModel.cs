@@ -131,6 +131,15 @@ namespace Zeitmanagement.ViewModel
 
         public DelegateCommand AddVacationCommand { get; private set; }
 
+        // Grenzen erst beim Speichern, sonst würde schon beim Tippen eingegriffen.
+        private int _maxWeekHours = SapBookingCalculator.DefaultMaxWeekHours;
+        /// <summary>Höchste Arbeitszeit pro Woche; die SAP-Verrechnung bucht nicht mehr.</summary>
+        public int MaxWeekHours
+        {
+            get => _maxWeekHours;
+            set => SetProperty(ref _maxWeekHours, value);
+        }
+
         private void LoadCalendar()
         {
             var db = MainViewModel.DbInstance;
@@ -408,6 +417,8 @@ namespace Zeitmanagement.ViewModel
             PenguinMaxDelayMinutes = Properties.Settings.Default.PenguinMaxDelayMinutes;
             ShowUpdate(UpdateService.LatestUpdate);
             LoadCalendar();
+            if (MainViewModel.DbInstance != null)
+                MaxWeekHours = MainViewModel.DbInstance.GetMaxWeekHours();
 
             AvailableBackups.Clear();
             foreach (var backup in BackupHelper.GetAvailableBackups())
@@ -615,6 +626,9 @@ namespace Zeitmanagement.ViewModel
             Properties.Settings.Default.PenguinMinDelayMinutes = PenguinMinDelayMinutes;
             Properties.Settings.Default.PenguinMaxDelayMinutes = PenguinMaxDelayMinutes;
             Properties.Settings.Default.Save();
+
+            MaxWeekHours = TimeTracker.ClampWeekHours(MaxWeekHours);
+            MainViewModel.DbInstance?.SetMaxWeekHours(MaxWeekHours);
 
             try
             {

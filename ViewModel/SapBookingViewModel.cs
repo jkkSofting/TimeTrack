@@ -31,6 +31,9 @@ namespace Zeitmanagement.ViewModel
         /// </summary>
         internal const int CarryLookbackDays = 35;
 
+        /// <summary>Erster Tag, der für die Verrechnung eines Monats gelesen wird: ein Montag, damit keine Woche angeschnitten ist.</summary>
+        internal static DateTime CarryStart(DateTime firstOfMonth) => SapBookingCalculator.WeekStart(firstOfMonth.AddDays(-CarryLookbackDays));
+
         // Farben aus der Kategoriepalette des aktuellen Themes; die Legende der View nutzt
         // dieselben Schlüssel (Theme.Data0..4, Theme.DataNeutral).
         private static Brush ExternalBrush => ThemeManager.GetBrush("Theme.Data0");
@@ -136,7 +139,7 @@ namespace Zeitmanagement.ViewModel
             var inputs = new List<SapBookingInput>();
             _projectRounding.Clear();
             _bookingTexts.Clear();
-            foreach (var e in db.GetTimeEntriesBetween(first.AddDays(-CarryLookbackDays), last))
+            foreach (var e in db.GetTimeEntriesBetween(CarryStart(first), last))
             {
                 if (!TryParseMinutes(e.Startzeit, out var s) || !TryParseMinutes(e.Endzeit, out var en) || en <= s)
                     continue;
@@ -156,7 +159,7 @@ namespace Zeitmanagement.ViewModel
             }
 
             _isNonWorkingDay = db.GetWorkCalendar().IsNonWorkingDay;
-            var result = SapBookingCalculator.Calculate(inputs, _month, _isNonWorkingDay);
+            var result = SapBookingCalculator.Calculate(inputs, _month, _isNonWorkingDay, db.GetMaxWeekHours());
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
