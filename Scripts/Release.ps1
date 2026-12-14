@@ -38,6 +38,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# C# Dev Kit setzt in VS-Code-Terminals Umgebungsvariablen, die eigene Targets in jeden MSBuild-Lauf
+# einhaengen. Beim WPF-Projekt bricht der Release-Build damit ab (".NET Runtime Task Host ... nicht
+# gefunden"), deshalb hier entfernen.
+foreach ($name in "CustomAfterMicrosoftCommonTargets", "CustomAfterMicrosoftCommonCrossTargetingTargets",
+    "EnableProjectDataOnBuild", "EnableProjectDataInProjectFolder", "CSDEVKIT_PROJECTDATA_TASKS_ASSEMBLY") {
+    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+}
+
 function Find-Tool {
     param([string]$DefaultPath, [string]$SearchRoot, [string]$FileName)
 
