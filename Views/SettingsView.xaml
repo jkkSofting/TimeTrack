@@ -422,7 +422,7 @@
                                             Style="{StaticResource Text.Body}"
                                             Text="Rundung anwenden auf" />
                                     </DockPanel>
-                                    <TextBlock Style="{StaticResource Hint}" Text="Tagessumme: Die Buchungen eines Projekts werden je Tag zusammengezählt und einmal aufgerundet (bei 15 Minuten: 2 + 17 Min → 30 Min). Einzelbuchung: Jede Buchung wird für sich aufgerundet (15 + 30 Min). Gilt für SAP-Verrechnung, Stundenbuchung, Projekte und Tätigkeitsnachweis. Wird mit „Speichern“ übernommen." />
+                                    <TextBlock Style="{StaticResource Hint}" Text="Tagessumme: Die Buchungen eines Kostenträgers (ohne Kostenträger: des Projekts) werden je Tag zusammengezählt und einmal aufgerundet (bei 15 Minuten: 2 + 17 Min → 30 Min). Einzelbuchung: Jede Buchung wird für sich aufgerundet (15 + 30 Min). Gilt für SAP-Verrechnung, Stundenbuchung, Projekte und Tätigkeitsnachweis. Wird mit „Speichern“ übernommen." />
                                 </StackPanel>
                             </Border>
 

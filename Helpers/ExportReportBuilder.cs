@@ -100,7 +100,7 @@ namespace Zeitmanagement.Helpers
 
             // Rundung je Projekt zuerst (wie in der SAP-Verrechnung, immer aufwärts), danach die optionale globale Rundung.
             var added = RoundingOptions.AddedMinutesPerBooking(
-                report.Lines.Select(l => new RoundingItem(l.Project, l.Date, l.StartMinute, l.RawMinutes, l.ProjectRoundingMinutes)).ToList(),
+                report.Lines.Select(l => new RoundingItem(l.Project, l.Carrier, l.IsExternal, l.Date, l.StartMinute, l.RawMinutes, l.ProjectRoundingMinutes)).ToList(),
                 options.RoundingMode);
             for (var i = 0; i < report.Lines.Count; i++)
             {
@@ -369,7 +369,7 @@ namespace Zeitmanagement.Helpers
                 report.Notes.Add("Enthält Aufrundungen je Projekt (Projekte → Rundung): +" + ExportFormat.Clock(report.RoundedUpTotalMinutes) +
                                  " in " + RoundedUpCountText(report) + ". " +
                                  (options.RoundingMode == RoundingMode.DailyTotal
-                                     ? "Aufgerundet ist die Tagessumme je Projekt; der Zusatz steht bei der letzten Buchung des Tages. "
+                                     ? "Aufgerundet ist die Tagessumme je Kostenträger; der Zusatz steht bei seiner letzten Buchung des Tages. "
                                      : string.Empty) +
                                  "Reale Summe: " + ExportFormat.Decimal(report.RawTotalMinutes) + " h (" + ExportFormat.Clock(report.RawTotalMinutes) + ").");
             }

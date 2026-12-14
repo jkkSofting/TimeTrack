@@ -136,6 +136,10 @@ namespace Zeitmanagement.ViewModel
             var last = first.AddMonths(1).AddDays(-1);
             RangeLabel = first.ToString("MMMM yyyy", CultureInfo.CurrentCulture);
 
+            _projectToKtr.Clear();
+            foreach (var p in db.GetProjects())
+                _projectToKtr[p.Projektname] = p.Kostentraeger;
+
             var inputs = new List<SapBookingInput>();
             _projectRounding.Clear();
             _bookingTexts.Clear();
@@ -149,6 +153,7 @@ namespace Zeitmanagement.ViewModel
                     StartMin = s,
                     EndMin = en,
                     Project = e.Projektname,
+                    Carrier = e.Projektname != null && _projectToKtr.TryGetValue(e.Projektname, out var ktr) ? ktr : null,
                     IsExternal = e.IstExtern,
                     RoundingMinutes = e.RundungMinuten,
                     BookingId = e.Id
@@ -160,10 +165,6 @@ namespace Zeitmanagement.ViewModel
 
             var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours(),
                 db.GetRoundingMode());
-
-            _projectToKtr.Clear();
-            foreach (var p in db.GetProjects())
-                _projectToKtr[p.Projektname] = p.Kostentraeger;
 
             HasDays = result.Days.Count > 0;
             NoExternalProjects = HasDays && result.Projects.All(p => !p.IsExternal);
@@ -272,7 +273,7 @@ namespace Zeitmanagement.ViewModel
                             ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({CarryReasonShort(seg, r.MaxWeekMinutes)})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
-                              (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min{(r.RoundingMode == RoundingMode.DailyTotal ? " auf die Tagessumme" : string.Empty)})" : string.Empty) +
+                              (r.RoundingMode == RoundingMode.DailyTotal ? " (auf die Tagessumme)" : _projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
                               $" – {KindText(seg.Kind)}"
                             : $"{seg.Project}\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                     });
@@ -372,7 +373,7 @@ namespace Zeitmanagement.ViewModel
                 if (vm.Lines.Count == 0)
                     vm.Lines.Add(new SapLineVM("Keine Überschneidungen zwischen internen und externen Projekten.", TextBrush));
                 if (d.RoundedUpMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.RoundedUpMin)} aufgerundet ({(r.RoundingMode == RoundingMode.DailyTotal ? "Tagessumme je Projekt" : "jede Buchung je Projekt")})", RoundedBrush));
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.RoundedUpMin)} aufgerundet ({(r.RoundingMode == RoundingMode.DailyTotal ? "Tagessumme je Kostenträger" : "jede Buchung je Projekt")})", RoundedBrush));
 
                 Days.Add(vm);
             }

@@ -317,6 +317,54 @@ namespace Zeitmanagement.Tests
         // ---------- Tagessumme (Standard) ----------
 
         [Fact]
+        public void By_default_projects_of_one_carrier_are_rounded_together()
+        {
+            var a = In("A", true, M(9, 0), M(9, 2), 15);
+            var b = In("B", true, M(10, 0), M(10, 17), 15);
+            a.Carrier = b.Carrier = "KTR 1";
+
+            var d = OneDay(a, b);
+
+            Assert.Equal(11, d.RoundedUpMin);
+            Assert.Equal(30, d.ExternalMin);
+            Assert.Equal(11, d.Projects.Single(p => p.Project == "B").RoundedUpMin);
+        }
+
+        [Theory]
+        [InlineData(null, null)]        // ohne Kostenträger zählt jedes Projekt für sich
+        [InlineData("KTR 1", "KTR 2")]
+        public void Projects_without_a_shared_carrier_are_rounded_separately(string carrierA, string carrierB)
+        {
+            var a = In("A", true, M(9, 0), M(9, 2), 15);
+            var b = In("B", true, M(10, 0), M(10, 17), 15);
+            a.Carrier = carrierA;
+            b.Carrier = carrierB;
+
+            Assert.Equal(13 + 13, OneDay(a, b).RoundedUpMin);
+        }
+
+        [Fact]
+        public void Internal_and_external_time_of_one_carrier_are_rounded_separately()
+        {
+            var a = In("A", true, M(9, 0), M(9, 2), 15);
+            var b = In("B", false, M(10, 0), M(10, 17), 15);
+            a.Carrier = b.Carrier = "KTR 1";
+
+            Assert.Equal(13 + 13, OneDay(a, b).RoundedUpMin);
+        }
+
+        [Fact]
+        public void A_carrier_total_skips_unrounded_projects_and_uses_the_largest_unit()
+        {
+            var a = In("A", true, M(9, 0), M(9, 2), 5);
+            var b = In("B", true, M(10, 0), M(10, 17), 15);
+            var off = In("C", true, M(11, 0), M(11, 7), 0);
+            a.Carrier = b.Carrier = off.Carrier = "KTR 1";
+
+            Assert.Equal(11, OneDay(a, b, off).RoundedUpMin);     // 19 min -> 30, die 7 min ohne Rundung zählen nicht mit
+        }
+
+        [Fact]
         public void By_default_the_daily_total_per_project_is_rounded_once()
         {
             var d = OneDay(

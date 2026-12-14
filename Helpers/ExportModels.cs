@@ -73,7 +73,7 @@ namespace Zeitmanagement.Helpers
         public int RoundingMinutes { get; set; }
         /// <summary>Auf die Rundungseinheit der Projekte aufrunden (Projekte → Rundung, wie in der SAP-Verrechnung).</summary>
         public bool ApplyProjectRounding { get; set; }
-        /// <summary>Ob dabei die Tagessumme je Projekt oder jede Buchung aufgerundet wird.</summary>
+        /// <summary>Ob dabei die Tagessumme je Kostenträger oder jede Buchung aufgerundet wird.</summary>
         public RoundingMode RoundingMode { get; set; }
         /// <summary>Uhrzeiten Von/Bis zeigen; aus = nur die Dauer.</summary>
         public bool ShowTimes { get; set; }

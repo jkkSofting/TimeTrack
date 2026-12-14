@@ -7,7 +7,7 @@ namespace Zeitmanagement.Helpers
     /// <summary>Worauf die Rundung eines Projekts angewendet wird.</summary>
     public enum RoundingMode
     {
-        /// <summary>Auf die Tagessumme des Projekts (Standard).</summary>
+        /// <summary>Auf die Tagessumme des Kostenträgers (Standard).</summary>
         DailyTotal,
         /// <summary>Auf jede einzelne Buchung.</summary>
         PerBooking
@@ -16,12 +16,15 @@ namespace Zeitmanagement.Helpers
     /// <summary>Eine Buchung, für die die Aufrundung bestimmt wird.</summary>
     internal struct RoundingItem
     {
-        public RoundingItem(string project, DateTime date, int startMin, int lengthMin, int unit)
+        public RoundingItem(string project, string carrier, bool isExternal, DateTime date, int startMin, int lengthMin, int unit)
         {
-            Project = project; Date = date; StartMin = startMin; LengthMin = lengthMin; Unit = unit;
+            Project = project; Carrier = carrier; IsExternal = isExternal; Date = date; StartMin = startMin; LengthMin = lengthMin; Unit = unit;
         }
 
         public string Project { get; }
+        /// <summary>Kostenträger des Projekts (leer: keiner).</summary>
+        public string Carrier { get; }
+        public bool IsExternal { get; }
         public DateTime Date { get; }
         public int StartMin { get; }
         public int LengthMin { get; }
@@ -31,7 +34,7 @@ namespace Zeitmanagement.Helpers
 
     /// <summary>
     /// Erlaubte Rundungseinheiten je Projekt für die SAP-Verrechnung ("pro angefangene Zeiteinheit").
-    /// 0 = Aus, sonst wird je nach <see cref="RoundingMode"/> die Tagessumme des Projekts oder jede Buchung auf die
+    /// 0 = Aus, sonst wird je nach <see cref="RoundingMode"/> die Tagessumme des Kostenträgers oder jede Buchung auf die
     /// nächste volle Einheit aufgerundet.
     /// </summary>
     internal static class RoundingOptions
@@ -87,8 +90,10 @@ namespace Zeitmanagement.Helpers
 
         /// <summary>
         /// Die Aufrundung jeder Buchung in Minuten, in der Reihenfolge von <paramref name="bookings"/>. Bei
-        /// <see cref="RoundingMode.DailyTotal"/> wird je Projekt und Tag nur einmal die Summe aufgerundet; die Minuten
-        /// bekommt die Buchung, die als letzte endet, die übrigen bleiben bei 0.
+        /// <see cref="RoundingMode.DailyTotal"/> wird je Tag, Kostenträger und Typ (intern/extern, wie die Zeilen der
+        /// SAP-Verrechnung) nur einmal die Summe aufgerundet; die Minuten bekommt die Buchung, die als letzte endet, die
+        /// übrigen bleiben bei 0. Projekte ohne Kostenträger werden je Projekt gerundet. Buchungen von Projekten ohne
+        /// Rundung zählen nicht zur Summe; haben die Projekte eines Kostenträgers verschiedene Einheiten, gilt die größte.
         /// </summary>
         public static int[] AddedMinutesPerBooking(IReadOnlyList<RoundingItem> bookings, RoundingMode mode)
         {
@@ -97,16 +102,25 @@ namespace Zeitmanagement.Helpers
 
             var added = new int[bookings.Count];
             var days = Enumerable.Range(0, bookings.Count)
-                .GroupBy(i => Tuple.Create((bookings[i].Project ?? string.Empty).ToUpperInvariant(), bookings[i].Date.Date));
+                .Where(i => Normalize(bookings[i].Unit) > 0)
+                .GroupBy(i => DailyTotalKey(bookings[i]));
             foreach (var day in days)
             {
                 int last = day
                     .OrderByDescending(i => bookings[i].StartMin + bookings[i].LengthMin)
                     .ThenByDescending(i => bookings[i].StartMin)
+                    .ThenBy(i => bookings[i].Project, StringComparer.OrdinalIgnoreCase)
                     .First();
-                added[last] = AddedMinutes(day.Sum(i => bookings[i].LengthMin), bookings[last].Unit);
+                added[last] = AddedMinutes(day.Sum(i => bookings[i].LengthMin), day.Max(i => Normalize(bookings[i].Unit)));
             }
             return added;
+        }
+
+        private static Tuple<bool, string, bool, DateTime> DailyTotalKey(RoundingItem booking)
+        {
+            bool hasCarrier = !string.IsNullOrWhiteSpace(booking.Carrier);
+            var name = hasCarrier ? booking.Carrier : (booking.Project ?? string.Empty).ToUpperInvariant();
+            return Tuple.Create(hasCarrier, name, booking.IsExternal, booking.Date.Date);
         }
     }
 }

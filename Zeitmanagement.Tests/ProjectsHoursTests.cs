@@ -20,10 +20,28 @@ namespace Zeitmanagement.Tests
         public void DailyTotalRoundsEachDayOnceAndPerBookingRoundsEveryEntry()
         {
             var mon = new DateTime(2026, 11, 9);
-            var entries = new[] { (mon, 5), (mon, 5), (mon.AddDays(1), 5) };
+            var entries = new[] { Booking("A", null, mon, 540, 5), Booking("A", null, mon, 600, 5), Booking("A", null, mon.AddDays(1), 540, 5) };
 
-            Assert.Equal(30.0 / 60.0, ProjectHours.RoundedHours(entries, 15, RoundingMode.DailyTotal), 10);
-            Assert.Equal(45.0 / 60.0, ProjectHours.RoundedHours(entries, 15, RoundingMode.PerBooking), 10);
+            Assert.Equal(30.0 / 60.0, ProjectHours.RoundedHoursByProject(entries, RoundingMode.DailyTotal)["A"], 10);
+            Assert.Equal(45.0 / 60.0, ProjectHours.RoundedHoursByProject(entries, RoundingMode.PerBooking)["A"], 10);
+        }
+
+        [Fact]
+        public void ProjectsOfOneCarrierShareTheDailyTotal()
+        {
+            var mon = new DateTime(2026, 11, 9);
+            var entries = new[] { Booking("A", "KTR", mon, 540, 5), Booking("B", "KTR", mon, 600, 5), Booking("C", "Anderer", mon, 660, 5) };
+
+            var hours = ProjectHours.RoundedHoursByProject(entries, RoundingMode.DailyTotal);
+
+            Assert.Equal(5.0 / 60.0, hours["A"], 10);
+            Assert.Equal(10.0 / 60.0, hours["B"], 10);      // die letzte Buchung des Kostenträgers trägt die Aufrundung
+            Assert.Equal(15.0 / 60.0, hours["C"], 10);
+        }
+
+        private static RoundingItem Booking(string project, string carrier, DateTime date, int startMin, int lengthMin)
+        {
+            return new RoundingItem(project, carrier, true, date, startMin, lengthMin, 15);
         }
 
         [Fact]

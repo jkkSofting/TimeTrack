@@ -235,11 +235,11 @@ namespace Zeitmanagement.ViewModel
 
             // Projekte neu laden (für Dropdowns) und Rundung je Projekt merken
             ProjectNames.Clear();
-            var roundingByProject = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var projectsByName = new Dictionary<string, TimeTracker.ProjectRow>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in db.GetProjects())
             {
                 ProjectNames.Add(p.Projektname);
-                roundingByProject[p.Projektname] = p.RundungMinuten;
+                projectsByName[p.Projektname] = p;
             }
 
             // Einträge des ausgewählten Tages neu laden
@@ -260,7 +260,7 @@ namespace Zeitmanagement.ViewModel
                     Endzeit = e.Endzeit,
                     Beschreibung = e.Beschreibung,
                     Dauer = Math.Round(dur, 2),
-                    RoundingMinutes = roundingByProject.TryGetValue(e.Projektname ?? string.Empty, out var ru) ? ru : 0
+                    RoundingMinutes = projectsByName.TryGetValue(e.Projektname ?? string.Empty, out var pr) ? pr.RundungMinuten : 0
                 });
             }
 
@@ -273,7 +273,9 @@ namespace Zeitmanagement.ViewModel
                 if (TryParseTime(en.Startzeit, out var s) && TryParseTime(en.Endzeit, out var end) && end > s)
                 {
                     roundable.Add(en);
-                    roundingItems.Add(new RoundingItem(en.Projektname, date, (int)s.TotalMinutes, (int)Math.Round((end - s).TotalMinutes), en.RoundingMinutes));
+                    projectsByName.TryGetValue(en.Projektname ?? string.Empty, out var project);
+                    roundingItems.Add(new RoundingItem(en.Projektname, project?.Kostentraeger, project?.IstExtern ?? false, date,
+                        (int)s.TotalMinutes, (int)Math.Round((end - s).TotalMinutes), en.RoundingMinutes));
                 }
             }
             var added = RoundingOptions.AddedMinutesPerBooking(roundingItems, _roundingMode);
@@ -713,6 +715,9 @@ namespace Zeitmanagement.ViewModel
             {
                 var month = new DateTime(date.Year, date.Month, 1);
                 var last = month.AddMonths(1).AddDays(-1);
+                var carriers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in db.GetProjects())
+                    carriers[p.Projektname] = p.Kostentraeger;
                 var inputs = new List<SapBookingInput>();
                 foreach (var e in db.GetTimeEntriesBetween(SapBookingViewModel.CarryStart(month), last))
                 {
@@ -724,6 +729,7 @@ namespace Zeitmanagement.ViewModel
                         StartMin = (int)s.TotalMinutes,
                         EndMin = (int)en.TotalMinutes,
                         Project = e.Projektname,
+                        Carrier = carriers.TryGetValue(e.Projektname ?? string.Empty, out var ktr) ? ktr : null,
                         IsExternal = e.IstExtern,
                         RoundingMinutes = e.RundungMinuten
                     });
@@ -960,7 +966,7 @@ namespace Zeitmanagement.ViewModel
                     string roundedText = FormatGraphDuration(TimeSpan.FromMinutes(lengthMin + addedMin));
                     durationText = $"{duration} → {roundedText} (+{FormatGraphDuration(TimeSpan.FromMinutes(addedMin))} gerundet)";
                     roundingLine = _roundingMode == RoundingMode.DailyTotal
-                        ? $"\nGerundet: {roundedText} (Tagessumme des Projekts auf {iv.Source.RoundingMinutes} min)"
+                        ? $"\nGerundet: {roundedText} (auf die Tagessumme aufgerundet)"
                         : $"\nGerundet: {roundedText} (Rundung {iv.Source.RoundingMinutes} min)";
                 }
 
@@ -1116,7 +1122,7 @@ namespace Zeitmanagement.ViewModel
 
         /// <summary>Rundungseinheit des Projekts in Minuten (0 = aus).</summary>
         public int RoundingMinutes { get => _roundingMinutes; set => SetProperty(ref _roundingMinutes, value); }
-        /// <summary>Minuten, die die Rundung dieser Buchung zuschlägt (bei der Tagessumme nur die letzte des Projekts).</summary>
+        /// <summary>Minuten, die die Rundung dieser Buchung zuschlägt (bei der Tagessumme nur die letzte des Kostenträgers).</summary>
         public int RoundingAddedMinutes { get; set; }
     }
 

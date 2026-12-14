@@ -185,7 +185,7 @@ namespace Zeitmanagement.ViewModel
 
         public IReadOnlyList<RoundingModeOption> RoundingModeOptions { get; } = new List<RoundingModeOption>
         {
-            new RoundingModeOption(RoundingMode.DailyTotal, "die Tagessumme je Projekt (Standard)"),
+            new RoundingModeOption(RoundingMode.DailyTotal, "die Tagessumme je Kostenträger (Standard)"),
             new RoundingModeOption(RoundingMode.PerBooking, "jede einzelne Buchung"),
         };
 

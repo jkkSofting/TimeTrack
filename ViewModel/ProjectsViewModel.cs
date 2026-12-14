@@ -314,6 +314,10 @@ namespace Zeitmanagement.ViewModel
             var roundingMode = db.GetRoundingMode();
             RaisePropertyChanged(nameof(GlobalRoundingText));
 
+            // Erst alle Buchungen lesen: Projekte mit gleichem Kostenträger teilen sich die gerundete Tagessumme.
+            var rows = new List<(TimeTracker.ProjectRow Project, int Count, double Hours)>();
+            var bookings = new List<RoundingItem>();
+
             foreach (var p in projects)
             {
                 try
@@ -321,7 +325,7 @@ namespace Zeitmanagement.ViewModel
                     var entries = MainViewModel.DbInstance.GetTimeEntriesForProject(p.Projektname);
                     int count = 0;
                     double hours = 0;
-                    var entryMinutes = new List<(DateTime Date, int Minutes)>();
+                    var projectBookings = new List<RoundingItem>();
 
                     foreach (var entry in entries)
                     {
@@ -353,7 +357,8 @@ namespace Zeitmanagement.ViewModel
                             duration = duration.Add(TimeSpan.FromDays(1));
 
                         hours += duration.TotalHours;
-                        entryMinutes.Add((entry.Datum, ProjectHours.ToMinutes(duration)));
+                        projectBookings.Add(new RoundingItem(p.Projektname, p.Kostentraeger, p.IstExtern, entry.Datum,
+                            (int)start.TotalMinutes, ProjectHours.ToMinutes(duration), p.RundungMinuten));
                         count++;
                     }
 
@@ -362,6 +367,21 @@ namespace Zeitmanagement.ViewModel
                         continue;
                     }
 
+                    rows.Add((p, count, hours));
+                    bookings.AddRange(projectBookings);
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine(e.Message);
+                }
+            }
+
+            var rounded = ProjectHours.RoundedHoursByProject(bookings, roundingMode);
+
+            foreach (var (p, count, hours) in rows)
+            {
+                try
+                {
                     var item = new ProjectItemVM
                     {
                         Projektname = p.Projektname,
@@ -375,7 +395,7 @@ namespace Zeitmanagement.ViewModel
                         QuickSelectAktiv = p.QuickSelectAktiv,
                         Buchungen = count,
                         Stunden = Math.Round(hours, 2),
-                        StundenGerundet = Math.Round(ProjectHours.RoundedHours(entryMinutes, p.RundungMinuten, roundingMode), 2),
+                        StundenGerundet = Math.Round(rounded.TryGetValue(p.Projektname, out var roundedHours) ? roundedHours : 0, 2),
                         ZeigeGerundet = _showRoundedHours
                     };
 
@@ -387,7 +407,6 @@ namespace Zeitmanagement.ViewModel
                 {
                     Console.WriteLine(e.Message);
                 }
-                // Hole Buchungen für dieses Projekt (falls du sie in der DB nicht schon aggregierst)
             }
 
             RebuildCustomers();

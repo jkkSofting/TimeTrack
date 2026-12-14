@@ -36,7 +36,7 @@
         <TextBlock
             Margin="0,14,0,0"
             Style="{StaticResource Text.Muted}"
-            Text="Die SAP-Verrechnung rundet auf die nächste angefangene Einheit auf (bei 15 Minuten: 2 Min → 15 Min, 17 Min → 30 Min): die Tagessumme je Projekt oder jede Buchung, wie unter „Einstellungen“ gewählt."
+            Text="Die SAP-Verrechnung rundet auf die nächste angefangene Einheit auf (bei 15 Minuten: 2 Min → 15 Min, 17 Min → 30 Min): die Tagessumme je Kostenträger oder jede Buchung, wie unter „Einstellungen“ gewählt."
             TextWrapping="Wrap" />
 
         <TextBlock
