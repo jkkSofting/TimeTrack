@@ -344,7 +344,7 @@
                                 Content="Rundung je Projekt anwenden"
                                 IsChecked="{Binding ApplyProjectRounding}"
                                 Style="{StaticResource OptionCheck}"
-                                ToolTip="Rundet die Dauer jeder Buchung auf die Rundungseinheit ihres Projekts auf (Projekte → Rundung), wie in der SAP-Verrechnung. Im Dokument wird die Aufrundung ausgewiesen." />
+                                ToolTip="Rundet auf die Rundungseinheit des Projekts auf (Projekte → Rundung), wie in der SAP-Verrechnung: die Tagessumme je Projekt oder jede Buchung (Einstellungen). Im Dokument wird die Aufrundung ausgewiesen." />
 
                             <TextBlock Style="{StaticResource FieldLabel}" Text="SPALTEN" />
                             <CheckBox

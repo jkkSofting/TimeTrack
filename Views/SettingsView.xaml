@@ -412,6 +412,26 @@
                                         <ComboBox
                                             Width="300"
                                             DockPanel.Dock="Right"
+                                            AutomationProperties.Name="Rundung anwenden auf"
+                                            DisplayMemberPath="Label"
+                                            ItemsSource="{Binding RoundingModeOptions}"
+                                            SelectedValue="{Binding SelectedRoundingMode, Mode=TwoWay}"
+                                            SelectedValuePath="Value" />
+                                        <TextBlock
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource Text.Body}"
+                                            Text="Rundung anwenden auf" />
+                                    </DockPanel>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Tagessumme: Die Buchungen eines Projekts werden je Tag zusammengezählt und einmal aufgerundet (bei 15 Minuten: 2 + 17 Min → 30 Min). Einzelbuchung: Jede Buchung wird für sich aufgerundet (15 + 30 Min). Gilt für SAP-Verrechnung, Stundenbuchung, Projekte und Tätigkeitsnachweis. Wird mit „Speichern“ übernommen." />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingRow}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <ComboBox
+                                            Width="300"
+                                            DockPanel.Dock="Right"
                                             DisplayMemberPath="Name"
                                             ItemsSource="{Binding FederalStateOptions}"
                                             SelectedValue="{Binding SelectedFederalState, Mode=TwoWay}"

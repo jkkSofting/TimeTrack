@@ -158,7 +158,8 @@ namespace Zeitmanagement.ViewModel
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
 
-            var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours());
+            var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours(),
+                db.GetRoundingMode());
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
@@ -271,7 +272,7 @@ namespace Zeitmanagement.ViewModel
                             ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({CarryReasonShort(seg, r.MaxWeekMinutes)})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
-                              (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
+                              (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min{(r.RoundingMode == RoundingMode.DailyTotal ? " auf die Tagessumme" : string.Empty)})" : string.Empty) +
                               $" – {KindText(seg.Kind)}"
                             : $"{seg.Project}\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                     });
@@ -371,7 +372,7 @@ namespace Zeitmanagement.ViewModel
                 if (vm.Lines.Count == 0)
                     vm.Lines.Add(new SapLineVM("Keine Überschneidungen zwischen internen und externen Projekten.", TextBrush));
                 if (d.RoundedUpMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.RoundedUpMin)} aufgerundet (Rundung pro Projekt)", RoundedBrush));
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.RoundedUpMin)} aufgerundet ({(r.RoundingMode == RoundingMode.DailyTotal ? "Tagessumme je Projekt" : "jede Buchung je Projekt")})", RoundedBrush));
 
                 Days.Add(vm);
             }

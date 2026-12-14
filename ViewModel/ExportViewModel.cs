@@ -438,6 +438,7 @@ namespace Zeitmanagement.ViewModel
         private bool _showSummary = true;
         public bool ShowSummary { get => _showSummary; set { if (SetProperty(ref _showSummary, value)) Rebuild(); } }
 
+        private RoundingMode _roundingMode;
         private bool _applyProjectRounding = true;
         public bool ApplyProjectRounding { get => _applyProjectRounding; set { if (SetProperty(ref _applyProjectRounding, value)) Rebuild(); } }
 
@@ -703,6 +704,7 @@ namespace Zeitmanagement.ViewModel
             try
             {
                 _projects = MainViewModel.DbInstance.GetProjects().ToList();
+                _roundingMode = MainViewModel.DbInstance.GetRoundingMode();
             }
             catch (Exception ex)
             {
@@ -822,6 +824,7 @@ namespace Zeitmanagement.ViewModel
                 DurationFormat = _durationFormat,
                 RoundingMinutes = _selectedRounding.Minutes,
                 ApplyProjectRounding = _applyProjectRounding,
+                RoundingMode = _roundingMode,
                 ShowTimes = _showTimes,
                 ShowProjectColumn = _alwaysShowProjectColumn ? true : (bool?)null,
                 ShowCarrierColumn = _showCarrierColumn,

@@ -264,13 +264,21 @@ namespace Zeitmanagement.ViewModel
                 });
             }
 
-            // Durch die Rundung pro Projekt dazugekommene Zeit des Tages (Kennzahl "Gerundet")
-            int roundingExtra = 0;
+            // Durch die Rundung pro Projekt dazugekommene Zeit des Tages (Kennzahl "Gerundet") und je Buchung für die Timeline
+            _roundingMode = db.GetRoundingMode();
+            var roundable = new List<EntryItemVM>();
+            var roundingItems = new List<RoundingItem>();
             foreach (var en in Entries)
             {
                 if (TryParseTime(en.Startzeit, out var s) && TryParseTime(en.Endzeit, out var end) && end > s)
-                    roundingExtra += RoundingOptions.AddedMinutes((int)Math.Round((end - s).TotalMinutes), en.RoundingMinutes);
+                {
+                    roundable.Add(en);
+                    roundingItems.Add(new RoundingItem(en.Projektname, date, (int)s.TotalMinutes, (int)Math.Round((end - s).TotalMinutes), en.RoundingMinutes));
+                }
             }
+            var added = RoundingOptions.AddedMinutesPerBooking(roundingItems, _roundingMode);
+            for (int i = 0; i < roundable.Count; i++) roundable[i].RoundingAddedMinutes = added[i];
+            int roundingExtra = added.Sum();
             HasRoundingExtra = ShowRounding && roundingExtra > 0;
             RoundingExtraText = HasRoundingExtra ? "+" + FormatSpan(TimeSpan.FromMinutes(roundingExtra)) : null;
 
@@ -690,6 +698,8 @@ namespace Zeitmanagement.ViewModel
                 ToolTip = toolTip
             };
 
+        private RoundingMode _roundingMode;
+
         /// <summary>SAP-Ergebnis des angezeigten Tages (null: keine Buchungen oder Berechnung nicht möglich).</summary>
         private SapDayResult _sapDay;
 
@@ -718,7 +728,8 @@ namespace Zeitmanagement.ViewModel
                         RoundingMinutes = e.RundungMinuten
                     });
                 }
-                var result = SapBookingCalculator.Calculate(inputs, month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours());
+                var result = SapBookingCalculator.Calculate(inputs, month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours(),
+                    db.GetRoundingMode());
                 return result.Days.FirstOrDefault(d => d.Date.Date == date.Date);
             }
             catch (Exception)
@@ -941,14 +952,16 @@ namespace Zeitmanagement.ViewModel
 
                 // Nur Texte: Rundung wird nur angezeigt, wenn der Schalter an ist und tatsächlich aufgerundet wird.
                 int lengthMin = (int)Math.Round((iv.End - iv.Start).TotalMinutes);
-                int addedMin = ShowRounding ? RoundingOptions.AddedMinutes(lengthMin, iv.Source.RoundingMinutes) : 0;
+                int addedMin = ShowRounding ? iv.Source.RoundingAddedMinutes : 0;
                 string durationText = duration;
                 string roundingLine = string.Empty;
                 if (addedMin > 0)
                 {
                     string roundedText = FormatGraphDuration(TimeSpan.FromMinutes(lengthMin + addedMin));
                     durationText = $"{duration} → {roundedText} (+{FormatGraphDuration(TimeSpan.FromMinutes(addedMin))} gerundet)";
-                    roundingLine = $"\nGerundet: {roundedText} (Rundung {iv.Source.RoundingMinutes} min)";
+                    roundingLine = _roundingMode == RoundingMode.DailyTotal
+                        ? $"\nGerundet: {roundedText} (Tagessumme des Projekts auf {iv.Source.RoundingMinutes} min)"
+                        : $"\nGerundet: {roundedText} (Rundung {iv.Source.RoundingMinutes} min)";
                 }
 
                 string tooltip = $"{iv.Source.Projektname}\n{range} · {duration}"
@@ -1103,6 +1116,8 @@ namespace Zeitmanagement.ViewModel
 
         /// <summary>Rundungseinheit des Projekts in Minuten (0 = aus).</summary>
         public int RoundingMinutes { get => _roundingMinutes; set => SetProperty(ref _roundingMinutes, value); }
+        /// <summary>Minuten, die die Rundung dieser Buchung zuschlägt (bei der Tagessumme nur die letzte des Projekts).</summary>
+        public int RoundingAddedMinutes { get; set; }
     }
 
     internal sealed class SummaryItem : BindableBase

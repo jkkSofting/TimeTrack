@@ -311,6 +311,7 @@ namespace Zeitmanagement.ViewModel
             var db = MainViewModel.DbInstance;
             var projects = db.GetProjects().ToList();
             _globalRoundingMinutes = db.GetGlobalRoundingMinutes();
+            var roundingMode = db.GetRoundingMode();
             RaisePropertyChanged(nameof(GlobalRoundingText));
 
             foreach (var p in projects)
@@ -320,7 +321,7 @@ namespace Zeitmanagement.ViewModel
                     var entries = MainViewModel.DbInstance.GetTimeEntriesForProject(p.Projektname);
                     int count = 0;
                     double hours = 0;
-                    var entryMinutes = new List<int>();
+                    var entryMinutes = new List<(DateTime Date, int Minutes)>();
 
                     foreach (var entry in entries)
                     {
@@ -352,7 +353,7 @@ namespace Zeitmanagement.ViewModel
                             duration = duration.Add(TimeSpan.FromDays(1));
 
                         hours += duration.TotalHours;
-                        entryMinutes.Add(ProjectHours.ToMinutes(duration));
+                        entryMinutes.Add((entry.Datum, ProjectHours.ToMinutes(duration)));
                         count++;
                     }
 
@@ -374,7 +375,7 @@ namespace Zeitmanagement.ViewModel
                         QuickSelectAktiv = p.QuickSelectAktiv,
                         Buchungen = count,
                         Stunden = Math.Round(hours, 2),
-                        StundenGerundet = Math.Round(ProjectHours.RoundedHours(entryMinutes, p.RundungMinuten), 2),
+                        StundenGerundet = Math.Round(ProjectHours.RoundedHours(entryMinutes, p.RundungMinuten, roundingMode), 2),
                         ZeigeGerundet = _showRoundedHours
                     };
 
@@ -545,7 +546,7 @@ namespace Zeitmanagement.ViewModel
         public int Buchungen { get => _buchungen; set => SetProperty(ref _buchungen, value); }
         /// <summary>Stunden netto: die tatsächlich gebuchte Zeit ohne Rundung.</summary>
         public double Stunden { get => _stunden; set { SetProperty(ref _stunden, value); RaisePropertyChanged(nameof(StundenAnzeige)); } }
-        /// <summary>Stunden, wenn jede Buchung auf die Rundung des Projekts aufgerundet wird (SAP-Verrechnung).</summary>
+        /// <summary>Stunden, aufgerundet auf die Rundung des Projekts wie in der SAP-Verrechnung.</summary>
         public double StundenGerundet { get => _stundenGerundet; set { SetProperty(ref _stundenGerundet, value); RaisePropertyChanged(nameof(StundenAnzeige)); RaisePropertyChanged(nameof(StundenTooltip)); } }
         /// <summary>true = <see cref="StundenGerundet"/> anzeigen, sonst <see cref="Stunden"/>. Vom ViewModel für alle Zeilen gesetzt.</summary>
         public bool ZeigeGerundet { get => _zeigeGerundet; set { SetProperty(ref _zeigeGerundet, value); RaisePropertyChanged(nameof(StundenAnzeige)); RaisePropertyChanged(nameof(StundenTooltip)); } }
