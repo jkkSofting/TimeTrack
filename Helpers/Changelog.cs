@@ -53,6 +53,9 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
+            new ChangelogRelease("2026.51.1", new DateTime(2026, 12, 14), "",
+                Behoben("Übertragene Zeit brachte krumme Werte in „Im SAP buchen“ (zum Beispiel 4:32 h trotz 15-Minuten-Rundung), weil die 10-Stunden-Grenze minutengenau geschnitten hat. Jetzt werden eigene Buchungen und Übertrag eines Kostenträgers zusammengezählt und einmal aufgerundet. Passt das nicht mehr in den Tag, wird abgerundet: Der Tag bleibt dann etwas unter 10 Stunden (oder deinen Wochenstunden) und der Rest geht auf den nächsten Tag mit Buchungen. Bereits abgehakte SAP-Zeilen, deren Zeit sich dadurch ändert, erscheinen wieder als offen.")),
+
             new ChangelogRelease("2026.51.0", new DateTime(2026, 12, 14), "Höchste Arbeitsstunden pro Woche, Rundung auf die Tagessumme",
                 Neu("Unter „Einstellungen“ → „Arbeitszeit & Kalender“ legst du fest, wie viele Stunden du höchstens pro Woche arbeiten darfst. Ab Werk sind es 48."),
                 Neu("Kommt eine Woche (Montag bis Sonntag, ohne Pausen) über diese Stunden, schneidet die SAP-Verrechnung den Rest am Freitag bzw. am letzten Arbeitstag ab und rechnet ihn auf den nächsten Tag mit Buchungen. Dort gelten die gewohnten Regeln: hinter deinen eigenen Buchungen, mit Tagesgrenze von 10 Stunden und ergänzter Pause. Auch aufgerundete Zeit und abgebauter Überschuss zählen mit. Die Tageskarten nennen die Wochenstunden als Grund; deine Buchungen bleiben unverändert."),

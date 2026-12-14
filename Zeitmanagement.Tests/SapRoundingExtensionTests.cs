@@ -283,7 +283,8 @@ namespace Zeitmanagement.Tests
 
         private static SapBookingInput[] Limit(DateTime day)
         {
-            // extern 08:00-17:59 (599) + intern 17:59-18:00 -> 18:14 (15): 614 min > 600
+            // extern 08:00-17:59 (599) + intern 17:59-18:00 -> 18:14 (15): 614 min > 600. Die 15 min von B passen nicht
+            // mehr ganz in den Tag und wandern zusammen weiter
             return new[]
             {
                 In("A", true, 8, 0, 17, 59, 0, day),
@@ -297,11 +298,11 @@ namespace Zeitmanagement.Tests
             // ohne späteren Tag mit Buchungen bleibt der Rest unverrechnet; es entsteht kein Tag nur aus aufgerundeter Zeit
             var r = SapBookingCalculator.Calculate(Limit(Mon));
             var d1 = r.Days.Single();
-            Assert.Equal(14, d1.CarriedOutMin);
+            Assert.Equal(15, d1.CarriedOutMin);
             Assert.Equal(599, d1.ExternalMin);
-            Assert.Equal(1, d1.InternalBookedMin);
+            Assert.Equal(0, d1.InternalBookedMin);
             Assert.Equal(45, d1.AddedBreakMin);         // 10 h ohne Pause
-            Assert.Equal(M(18, 45), d1.SapEndMin);
+            Assert.Equal(M(18, 44), d1.SapEndMin);      // 9:59 h Arbeit + 45 min Pause
             Assert.Equal(0, d1.RoundingExtendedMin);
         }
 
@@ -310,29 +311,29 @@ namespace Zeitmanagement.Tests
         {
             var inputs = Limit(Mon).Concat(new[] { In("C", true, 8, 0, 12, 0, 0, Mon.AddDays(1)) }).ToArray();
             var d2 = SapBookingCalculator.Calculate(inputs).Days[1];
-            Assert.Equal(14, d2.CarriedInMin);
+            Assert.Equal(15, d2.CarriedInMin);
             Assert.True(d2.HasOwnBookings);
             Assert.Equal(M(8, 0), d2.OwnStartMin);
             Assert.Equal(M(12, 0), d2.OwnEndMin);
             Assert.Equal(240, d2.OwnSpanMin);
-            Assert.Equal(M(12, 0), d2.LastEndMin);
-            Assert.Equal(240, d2.SpanMin);
+            Assert.Equal(M(12, 1), d2.LastEndMin);         // die eine echte Minute von B
+            Assert.Equal(241, d2.SpanMin);
             Assert.Equal(14, d2.RoundingExtendedMin);
-            Assert.Equal(M(12, 14), d2.SapEndMin);
-            Assert.Equal(254, d2.SapSpanMin);
-            Assert.Equal(254, d2.SapTotalMin);
+            Assert.Equal(M(12, 15), d2.SapEndMin);
+            Assert.Equal(255, d2.SapSpanMin);
+            Assert.Equal(255, d2.SapTotalMin);
         }
 
         [Fact]
         public void Carry_from_the_rounding_pushing_the_next_day_over_six_hours_adds_a_break()
         {
-            // Folgetag: 6 h eigene Arbeit + 14 min Übertrag = 374 min > 360 -> 30 min Pause vor dem Übertrag
+            // Folgetag: 6 h eigene Arbeit + 15 min Übertrag = 375 min > 360 -> 30 min Pause vor dem Übertrag
             var inputs = Limit(Mon).Concat(new[] { In("C", true, 8, 0, 14, 0, 0, Mon.AddDays(1)) }).ToArray();
             var d2 = SapBookingCalculator.Calculate(inputs).Days[1];
             Assert.Equal(30, d2.AddedBreakMin);
             Assert.Equal(M(14, 0), d2.AddedBreakStartMin);
-            Assert.Equal(M(14, 44), d2.SapEndMin);      // 14:00 + 30 + 14
-            Assert.Equal(M(6, 44), d2.SapSpanMin);
+            Assert.Equal(M(14, 45), d2.SapEndMin);      // 14:00 + 30 + 15
+            Assert.Equal(M(6, 45), d2.SapSpanMin);
             Assert.Equal(M(6, 0), d2.OwnSpanMin);
         }
 
@@ -343,8 +344,8 @@ namespace Zeitmanagement.Tests
             var r = SapBookingCalculator.Calculate(Limit(fri).Concat(new[] { In("C", true, 8, 0, 9, 0, 0, Mon.AddDays(7)) }).ToArray());
             Assert.Equal(new[] { fri, Mon.AddDays(7) }, r.Days.Select(d => d.Date).ToArray());
             Assert.Equal(DayOfWeek.Monday, r.Days[1].Date.DayOfWeek);
-            Assert.Equal(14, r.Days[1].CarriedInMin);
-            Assert.Equal(M(9, 14), r.Days[1].SapEndMin);
+            Assert.Equal(15, r.Days[1].CarriedInMin);
+            Assert.Equal(M(9, 15), r.Days[1].SapEndMin);
         }
 
         [Fact]
@@ -355,8 +356,8 @@ namespace Zeitmanagement.Tests
             Func<DateTime, bool> blocked = d => d == Mon.AddDays(7) || d == Mon.AddDays(8);
             var r = SapBookingCalculator.Calculate(Limit(fri).Concat(new[] { In("C", true, 8, 0, 9, 0, 0, Mon.AddDays(9)) }).ToArray(), null, blocked);
             Assert.Equal(new[] { fri, Mon.AddDays(9) }, r.Days.Select(d => d.Date).ToArray());
-            Assert.Equal(14, r.Days[1].CarriedInMin);
-            Assert.Equal(M(9, 14), r.Days[1].SapEndMin);
+            Assert.Equal(15, r.Days[1].CarriedInMin);
+            Assert.Equal(M(9, 15), r.Days[1].SapEndMin);
         }
 
         [Fact]
@@ -395,7 +396,7 @@ namespace Zeitmanagement.Tests
             Assert.Equal(1004, r.GrossMin);
             Assert.Equal(24, r.RoundedUpMin);
             Assert.Equal(3, r.Days.Count);
-            Assert.Equal(new double[] { 600, 374, 30 }, r.Days.Select(d => d.GrossMin).ToArray());
+            Assert.Equal(new double[] { 599, 375, 30 }, r.Days.Select(d => d.GrossMin).ToArray());
         }
 
         [Fact]
@@ -406,10 +407,10 @@ namespace Zeitmanagement.Tests
             var r = SapBookingCalculator.Calculate(inputs, new DateTime(2026, 11, 1));
             var d = r.Days.Single();
             Assert.Equal(new DateTime(2026, 11, 2), d.Date);
-            Assert.Equal(14, d.CarriedInMin);
-            Assert.Equal(74, d.GrossMin);
-            Assert.Equal(14, d.InternalBookedMin);
-            Assert.Equal(M(9, 14), d.SapEndMin);
+            Assert.Equal(15, d.CarriedInMin);
+            Assert.Equal(75, d.GrossMin);
+            Assert.Equal(15, d.InternalBookedMin);
+            Assert.Equal(M(9, 15), d.SapEndMin);
         }
 
         [Fact]
@@ -418,8 +419,8 @@ namespace Zeitmanagement.Tests
             var last = new DateTime(2026, 11, 30);
             var r = SapBookingCalculator.Calculate(Limit(last), new DateTime(2026, 11, 1));
             var d = r.Days.Single();
-            Assert.Equal(14, d.CarriedOutMin);
-            Assert.Equal(600, d.GrossMin);              // 614 - 14 jenseits des Monatsendes
+            Assert.Equal(15, d.CarriedOutMin);
+            Assert.Equal(599, d.GrossMin);              // 614 - 15 jenseits des Monatsendes
         }
 
         // ---------- (7) Parallele Aufrundung ----------

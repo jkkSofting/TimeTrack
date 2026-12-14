@@ -116,11 +116,19 @@ namespace Zeitmanagement.Helpers
             return added;
         }
 
-        private static Tuple<bool, string, bool, DateTime> DailyTotalKey(RoundingItem booking)
+        /// <summary>
+        /// Die Zeile der SAP-Verrechnung, zu der eine Buchung zählt: Kostenträger (ohne Kostenträger: das Projekt) und intern/extern.
+        /// </summary>
+        public static Tuple<bool, string, bool> LineKey(string project, string carrier, bool isExternal)
         {
-            bool hasCarrier = !string.IsNullOrWhiteSpace(booking.Carrier);
-            var name = hasCarrier ? booking.Carrier : (booking.Project ?? string.Empty).ToUpperInvariant();
-            return Tuple.Create(hasCarrier, name, booking.IsExternal, booking.Date.Date);
+            bool hasCarrier = !string.IsNullOrWhiteSpace(carrier);
+            var name = hasCarrier ? carrier : (project ?? string.Empty).ToUpperInvariant();
+            return Tuple.Create(hasCarrier, name, isExternal);
+        }
+
+        private static Tuple<Tuple<bool, string, bool>, DateTime> DailyTotalKey(RoundingItem booking)
+        {
+            return Tuple.Create(LineKey(booking.Project, booking.Carrier, booking.IsExternal), booking.Date.Date);
         }
     }
 }
