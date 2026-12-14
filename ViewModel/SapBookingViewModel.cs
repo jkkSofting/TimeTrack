@@ -26,7 +26,7 @@ namespace Zeitmanagement.ViewModel
 
         /// <summary>
         /// So viele Tage vor dem Monat werden mitgelesen, damit Zeit, die aus dem Vormonat übertragen wird (über die
-        /// Tagesgrenze von 10 Stunden hinaus oder von Wochenenden, Feiertagen und Urlaub), auch am Monatsanfang richtig
+        /// Tagesgrenze von 10 Stunden oder die Wochenstunden hinaus oder von Wochenenden, Feiertagen und Urlaub), auch am Monatsanfang richtig
         /// ankommt. Fünf Wochen decken auch längeren Urlaub um den Monatswechsel ab.
         /// </summary>
         internal const int CarryLookbackDays = 35;
@@ -158,8 +158,7 @@ namespace Zeitmanagement.ViewModel
                     _projectRounding[e.Projektname] = e.RundungMinuten;
             }
 
-            _isNonWorkingDay = db.GetWorkCalendar().IsNonWorkingDay;
-            var result = SapBookingCalculator.Calculate(inputs, _month, _isNonWorkingDay, db.GetMaxWeekHours());
+            var result = SapBookingCalculator.Calculate(inputs, _month, db.GetWorkCalendar().IsNonWorkingDay, db.GetMaxWeekHours());
 
             _projectToKtr.Clear();
             foreach (var p in db.GetProjects())
@@ -192,7 +191,7 @@ namespace Zeitmanagement.ViewModel
             if (r.RoundedUpMin > 0.5)
                 Kpis.Add(new SapKpiVM("Aufgerundet", Fmt(r.RoundedUpMin), "durch die Rundung der Projekte dazugekommen", RoundedBrush));
             if (r.CarriedOutMin > 0.5)
-                Kpis.Add(new SapKpiVM("Übertragen", Fmt(r.CarriedOutMin), "über 10 h am Tag: auf den nächsten Arbeitstag mit Buchungen gerechnet", TextBrush));
+                Kpis.Add(new SapKpiVM("Übertragen", Fmt(r.CarriedOutMin), $"über 10 h am Tag oder {r.MaxWeekMinutes / 60} h in der Woche: auf den nächsten Arbeitstag mit Buchungen gerechnet", TextBrush));
             Kpis.Add(new SapKpiVM("Extern", Fmt(r.ExternalMin), "vom Kunden bezahlt, wird voll gebucht", ExternalBrush));
             Kpis.Add(new SapKpiVM("Intern (Buchungen)", Fmt(r.InternalGrossMin), "alle internen Buchungen brutto", InternalBookedBrush));
             Kpis.Add(new SapKpiVM("Gedeckt durch Extern", Fmt(r.CoveredByExternalMin), "intern, parallel zu extern: entfällt", CoveredExternalBrush));
@@ -219,9 +218,9 @@ namespace Zeitmanagement.ViewModel
                              "noch durch längere Tage abbauen und sind tatsächliche Überstunden.";
 
             if (r.SurplusExtendedMin > 0.5)
-                StatusNote += $" {Fmt(r.SurplusExtendedMin)} Überschuss wurden abgebaut: Die Tage sind im SAP entsprechend länger (höchstens 10 Stunden Arbeit plus Pause). Passte er an einem Tag nicht mehr hinein, wurde er zum nächsten Arbeitstag mit Buchungen weitergetragen.";
+                StatusNote += $" {Fmt(r.SurplusExtendedMin)} Überschuss wurden abgebaut: Die Tage sind im SAP entsprechend länger (höchstens 10 Stunden Arbeit am Tag und {r.MaxWeekMinutes / 60} in der Woche, plus Pause). Passte er an einem Tag nicht mehr hinein, wurde er zum nächsten Arbeitstag mit Buchungen weitergetragen.";
             if (r.CarriedOutMin > 0.5)
-                StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag wurden auf den jeweils nächsten Arbeitstag mit Buchungen übertragen; die Tageskarten zeigen die angepassten Zeiten.";
+                StatusNote += $" {Fmt(r.CarriedOutMin)} Arbeitszeit über 10 Stunden am Tag oder {r.MaxWeekMinutes / 60} Stunden in der Woche wurden auf den jeweils nächsten Arbeitstag mit Buchungen übertragen; die Tageskarten zeigen die angepassten Zeiten.";
             if (r.RoundingExtendedMin > 0.5)
                 StatusNote += $" {Fmt(r.RoundingExtendedMin)} aufgerundete Zeit müssen im SAP gebucht werden und verlängern deshalb die Tage, damit nicht mehr gebucht wird als anwesend.";
             if (r.RoundedUpMin > 0.5)
@@ -269,7 +268,7 @@ namespace Zeitmanagement.ViewModel
                         Height = LaneHeight - 2,
                         Brush = seg.IsRounding ? RoundedBrush : BrushOf(seg.Kind),
                         ToolTip = seg.IsCarried && !seg.IsRounding
-                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({(seg.CarriedFrom.HasValue ? CarryReasonShort(seg.CarriedFrom.Value) : "über 10 h")})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
+                            ? $"{seg.Project}\nübertragen von {seg.CarriedFrom:ddd dd.MM.} ({CarryReasonShort(seg, r.MaxWeekMinutes)})\n{KindText(seg.Kind)}\n{Fmt(seg.EndMin - seg.StartMin)}"
                             : seg.IsRounding
                             ? $"{seg.Project}\naufgerundet: +{(int)Math.Round(seg.EndMin - seg.StartMin)} min" +
                               (_projectRounding.TryGetValue(seg.Project ?? string.Empty, out var unit) ? $" (Rundung {unit} min)" : string.Empty) +
@@ -300,7 +299,7 @@ namespace Zeitmanagement.ViewModel
                         Width = Math.Max(2, X(d.SurplusExtendedStartMin + d.SurplusExtendedMin) - X(d.SurplusExtendedStartMin)),
                         Height = d.LaneCount * LaneHeight - 2,
                         Brush = SurplusBrush,
-                        ToolTip = $"Überschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min\nTag im SAP verlängert, damit nicht mehr gebucht wird als anwesend (höchstens 10 h Arbeit)" +
+                        ToolTip = $"Überschuss abgebaut: +{(int)Math.Round(d.SurplusExtendedMin)} min\nTag im SAP verlängert, damit nicht mehr gebucht wird als anwesend (höchstens 10 h Arbeit am Tag und {r.MaxWeekMinutes / 60} h in der Woche)" +
                                   (d.PoolStartMin > 0.5 ? $"\nDavon {Fmt(d.PoolStartMin)} von früheren Tagen weitergetragen" : string.Empty)
                     });
                 }
@@ -340,14 +339,14 @@ namespace Zeitmanagement.ViewModel
 
                 // Erklärung in Klartext, damit jede Zahl nachvollziehbar ist
                 if (d.CarriedInMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen ({CarryReasonOf(d.CarriedInFrom)})", TextBrush));
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.CarriedInMin)} von {string.Join(", ", d.CarriedInFrom.Select(f => f.ToString("ddd dd.MM.", CultureInfo.CurrentCulture)))} übertragen ({CarryReasonOf(d, r.MaxWeekMinutes)})", TextBrush));
                 if (d.RoundingExtendedMin > 0.5)
                 {
                     int ext = (int)Math.Round(d.RoundingExtendedMin);
                     vm.Lines.Add(new SapLineVM($"+{ext} min aufgerundete Zeit im SAP zu buchen: Tag um {ext} min verlängert", RoundedBrush));
                 }
                 if (d.CarriedOutMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über 10 h Tagesgrenze: auf den nächsten Arbeitstag mit Buchungen übertragen", TextBrush));
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.CarriedOutMin)} über {LimitText(d, r.MaxWeekMinutes)}: auf den nächsten Arbeitstag mit Buchungen übertragen", TextBrush));
                 if (d.AddedBreakMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{(int)Math.Round(d.AddedBreakMin)} min Pause ergänzt (nötig {(int)Math.Round(d.RequiredBreakMin)} min, gemacht {(int)Math.Round(d.TakenBreakMin)} min): Ende entsprechend später", DiscardedBrush));
                 if (d.CoveredByExternalMin > 0.5)
@@ -355,15 +354,15 @@ namespace Zeitmanagement.ViewModel
                 if (d.SurplusGeneratedMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"+{Fmt(d.SurplusGeneratedMin)} Überschuss, weil mehrere externe Projekte parallel liefen: kommt in den Speicher", SurplusBrush));
                 if (d.PoolStartMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.PoolStartMin)} Überschuss von früheren Tagen weitergetragen (dort war der Tag schon voll)", SurplusBrush));
+                    vm.Lines.Add(new SapLineVM($"+{Fmt(d.PoolStartMin)} Überschuss von früheren Tagen weitergetragen (dort war der Tag oder die Woche schon voll)", SurplusBrush));
                 if (d.SurplusDeferredMin > 0.5)
-                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.SurplusDeferredMin)} Überschuss passt nicht mehr in den Tag (schon 10 h): wird an diesem Tag nicht gebucht, sondern am nächsten Arbeitstag mit Buchungen", SurplusBrush));
+                    vm.Lines.Add(new SapLineVM($"−{Fmt(d.SurplusDeferredMin)} Überschuss passt nicht mehr in den Tag ({(d.IsWeekLimited ? "Wochenstunden erreicht" : "schon 10 h")}): wird an diesem Tag nicht gebucht, sondern am nächsten Arbeitstag mit Buchungen", SurplusBrush));
                 if (d.CoveredBySurplusMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.CoveredBySurplusMin)} freie interne Zeit mit gespeichertem Überschuss verrechnet: entfällt im SAP", CoveredSurplusBrush));
                 if (d.SurplusExtendedMin > 0.5)
                 {
                     int ext = (int)Math.Round(d.SurplusExtendedMin);
-                    vm.Lines.Add(new SapLineVM($"−{ext} min Überschuss abgebaut: Tag im SAP um {ext} min verlängert (höchstens 10 h Arbeit)", SurplusBrush));
+                    vm.Lines.Add(new SapLineVM($"−{ext} min Überschuss abgebaut: Tag im SAP um {ext} min verlängert (höchstens 10 h Arbeit am Tag und {r.MaxWeekMinutes / 60} h in der Woche)", SurplusBrush));
                 }
                 if (d.DiscardedMin > 0.5)
                     vm.Lines.Add(new SapLineVM($"−{Fmt(d.DiscardedMin)} parallele interne Zeit des Projekts mit mehr Tagesstunden: verworfen, zählt nicht", DiscardedBrush));
@@ -378,7 +377,7 @@ namespace Zeitmanagement.ViewModel
             }
         }
 
-        /// <summary>Kurzer Hinweis unter der Arbeitszeit eines Tages, dessen Zeiten durch die Tagesgrenze angepasst wurden.</summary>
+        /// <summary>Kurzer Hinweis unter der Arbeitszeit eines Tages, dessen Zeiten im SAP angepasst wurden.</summary>
         private static string TransferTextOf(SapDayResult d)
         {
             if (!d.IsAdjusted) return null;
@@ -391,28 +390,39 @@ namespace Zeitmanagement.ViewModel
             return "↷ " + string.Join(", ", parts);
         }
 
-        private Func<DateTime, bool> _isNonWorkingDay = d => false;
-
         private static bool IsWeekend(DateTime day)
         {
             return day.DayOfWeek == DayOfWeek.Saturday || day.DayOfWeek == DayOfWeek.Sunday;
         }
 
-        /// <summary>Warum Zeit von diesem Tag stammt, der sie nicht selbst verrechnet hat (kurz, für Tooltips).</summary>
-        private string CarryReasonShort(DateTime day)
+        /// <summary>Die Grenze, die den Tag gekürzt hat, z. B. „10 h Tagesgrenze“.</summary>
+        private static string LimitText(SapDayResult d, int maxWeekMinutes)
         {
-            return IsWeekend(day) ? "Wochenende" : _isNonWorkingDay(day) ? "Feiertag oder Urlaub" : "über 10 h";
+            return d.IsWeekLimited ? $"{maxWeekMinutes / 60} h Wochenstunden" : "10 h Tagesgrenze";
         }
 
-        /// <summary>Warum Zeit auf einen Tag übertragen wurde: Wochenende, Feiertag oder Urlaub (dort wird nichts verrechnet) oder Tagesgrenze.</summary>
-        private string CarryReasonOf(IReadOnlyCollection<DateTime> from)
+        /// <summary>Warum ein übertragener Abschnitt nicht an seinem Tag verrechnet wurde (kurz, für Tooltips).</summary>
+        private static string CarryReasonShort(SapSegment seg, int maxWeekMinutes)
         {
+            switch (seg.CarryReason)
+            {
+                case SapCarryReason.WeekLimit: return $"über {maxWeekMinutes / 60} h pro Woche";
+                case SapCarryReason.FreeDay: return seg.CarriedFrom.HasValue && IsWeekend(seg.CarriedFrom.Value) ? "Wochenende" : "Feiertag oder Urlaub";
+                default: return "über 10 h";
+            }
+        }
+
+        /// <summary>Warum Zeit auf einen Tag übertragen wurde: Wochenende, Feiertag oder Urlaub (dort wird nichts verrechnet), Tagesgrenze oder Wochenstunden.</summary>
+        private static string CarryReasonOf(SapDayResult d, int maxWeekMinutes)
+        {
+            var carried = d.Segments.Where(s => s.IsCarried && s.CarriedFrom.HasValue).ToList();
             var free = new List<string>();
-            if (from.Any(IsWeekend)) free.Add("Wochenende");
-            if (from.Any(f => !IsWeekend(f) && _isNonWorkingDay(f))) free.Add("Feiertag oder Urlaub");
+            if (carried.Any(s => s.CarryReason == SapCarryReason.FreeDay && IsWeekend(s.CarriedFrom.Value))) free.Add("Wochenende");
+            if (carried.Any(s => s.CarryReason == SapCarryReason.FreeDay && !IsWeekend(s.CarriedFrom.Value))) free.Add("Feiertag oder Urlaub");
             var texts = new List<string>();
             if (free.Count > 0) texts.Add(string.Join(" / ", free) + ": dort wird nichts verrechnet");
-            if (from.Any(f => !IsWeekend(f) && !_isNonWorkingDay(f))) texts.Add("dort mehr als 10 h gearbeitet");
+            if (carried.Any(s => s.CarryReason == SapCarryReason.DayLimit)) texts.Add("dort mehr als 10 h gearbeitet");
+            if (carried.Any(s => s.CarryReason == SapCarryReason.WeekLimit)) texts.Add($"dort {maxWeekMinutes / 60} h Wochenstunden erreicht");
             return string.Join("; ", texts);
         }
 

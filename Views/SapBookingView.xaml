@@ -79,7 +79,7 @@
                 <TextBlock Style="{StaticResource Text.PageTitle}" Text="SAP-Verrechnung" />
                 <TextBlock
                     Style="{StaticResource Text.Subtitle}"
-                    Text="Was muss wirklich im SAP gebucht werden? Externe Zeit deckt parallele interne Zeit ab; Überschuss wird durch Verlängerung des Tages abgebaut; passt er nicht mehr hinein (Tag schon bei 10 Stunden), wandert er zum nächsten Tag mit Buchungen und verrechnet sich dort zuerst mit freier interner Zeit. Buchungen an Wochenenden, Feiertagen und Urlaub und Zeit über 10 Stunden werden auf den nächsten Arbeitstag mit eigenen Buchungen übertragen."
+                    Text="Was muss wirklich im SAP gebucht werden? Externe Zeit deckt parallele interne Zeit ab; Überschuss wird durch Verlängerung des Tages abgebaut; passt er nicht mehr hinein (Tag schon bei 10 Stunden), wandert er zum nächsten Tag mit Buchungen und verrechnet sich dort zuerst mit freier interner Zeit. Buchungen an Wochenenden, Feiertagen und Urlaub sowie Zeit über 10 Stunden am Tag oder über deinen höchsten Wochenstunden (Einstellungen) werden auf den nächsten Arbeitstag mit eigenen Buchungen übertragen."
                     TextTrimming="None"
                     TextWrapping="Wrap" />
             </StackPanel>
@@ -356,7 +356,7 @@
                                             Foreground="{DynamicResource Theme.Text}"
                                             Text="{Binding TransferText}"
                                             TextWrapping="Wrap"
-                                            ToolTip="Mehr als 10 Stunden an einem Tag: die Zeit danach wird auf den nächsten Tag gerechnet, Pausen werden ergänzt."
+                                            ToolTip="Mehr als 10 Stunden an einem Tag oder mehr als die höchsten Wochenstunden: die Zeit danach wird auf den nächsten Tag gerechnet, Pausen werden ergänzt."
                                             Visibility="{Binding HasTransfer, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
