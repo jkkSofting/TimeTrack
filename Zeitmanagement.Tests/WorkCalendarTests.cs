@@ -119,6 +119,20 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
+        public void Rounding_mode_defaults_to_the_daily_total_and_round_trips()
+        {
+            using (var t = new TestDb())
+            {
+                Assert.Equal(RoundingMode.DailyTotal, t.Db.GetRoundingMode());
+                t.Db.SetRoundingMode(RoundingMode.PerBooking);
+                t.Restart();
+                Assert.Equal(RoundingMode.PerBooking, t.Db.GetRoundingMode());
+                t.Db.SetRoundingMode(RoundingMode.DailyTotal);
+                Assert.Equal(RoundingMode.DailyTotal, t.Db.GetRoundingMode());
+            }
+        }
+
+        [Fact]
         public void Vacation_can_be_added_listed_and_deleted()
         {
             using (var t = new TestDb())

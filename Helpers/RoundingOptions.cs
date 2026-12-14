@@ -1,10 +1,38 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Zeitmanagement.Helpers
 {
+    /// <summary>Worauf die Rundung eines Projekts angewendet wird.</summary>
+    public enum RoundingMode
+    {
+        /// <summary>Auf die Tagessumme des Projekts (Standard).</summary>
+        DailyTotal,
+        /// <summary>Auf jede einzelne Buchung.</summary>
+        PerBooking
+    }
+
+    /// <summary>Eine Buchung, für die die Aufrundung bestimmt wird.</summary>
+    internal struct RoundingItem
+    {
+        public RoundingItem(string project, DateTime date, int startMin, int lengthMin, int unit)
+        {
+            Project = project; Date = date; StartMin = startMin; LengthMin = lengthMin; Unit = unit;
+        }
+
+        public string Project { get; }
+        public DateTime Date { get; }
+        public int StartMin { get; }
+        public int LengthMin { get; }
+        /// <summary>Rundungseinheit des Projekts in Minuten (0 = aus).</summary>
+        public int Unit { get; }
+    }
+
     /// <summary>
     /// Erlaubte Rundungseinheiten je Projekt für die SAP-Verrechnung ("pro angefangene Zeiteinheit").
-    /// 0 = Aus, sonst wird jede Buchung auf die nächste volle Einheit aufgerundet.
+    /// 0 = Aus, sonst wird je nach <see cref="RoundingMode"/> die Tagessumme des Projekts oder jede Buchung auf die
+    /// nächste volle Einheit aufgerundet.
     /// </summary>
     internal static class RoundingOptions
     {
@@ -55,6 +83,30 @@ namespace Zeitmanagement.Helpers
         public static int AddedMinutes(int lengthMin, int roundingMinutes)
         {
             return RoundUp(lengthMin, roundingMinutes) - lengthMin;
+        }
+
+        /// <summary>
+        /// Die Aufrundung jeder Buchung in Minuten, in der Reihenfolge von <paramref name="bookings"/>. Bei
+        /// <see cref="RoundingMode.DailyTotal"/> wird je Projekt und Tag nur einmal die Summe aufgerundet; die Minuten
+        /// bekommt die Buchung, die als letzte endet, die übrigen bleiben bei 0.
+        /// </summary>
+        public static int[] AddedMinutesPerBooking(IReadOnlyList<RoundingItem> bookings, RoundingMode mode)
+        {
+            if (mode == RoundingMode.PerBooking)
+                return bookings.Select(b => AddedMinutes(b.LengthMin, b.Unit)).ToArray();
+
+            var added = new int[bookings.Count];
+            var days = Enumerable.Range(0, bookings.Count)
+                .GroupBy(i => Tuple.Create((bookings[i].Project ?? string.Empty).ToUpperInvariant(), bookings[i].Date.Date));
+            foreach (var day in days)
+            {
+                int last = day
+                    .OrderByDescending(i => bookings[i].StartMin + bookings[i].LengthMin)
+                    .ThenByDescending(i => bookings[i].StartMin)
+                    .First();
+                added[last] = AddedMinutes(day.Sum(i => bookings[i].LengthMin), bookings[last].Unit);
+            }
+            return added;
         }
     }
 }

@@ -17,6 +17,16 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
+        public void DailyTotalRoundsEachDayOnceAndPerBookingRoundsEveryEntry()
+        {
+            var mon = new DateTime(2026, 11, 9);
+            var entries = new[] { (mon, 5), (mon, 5), (mon.AddDays(1), 5) };
+
+            Assert.Equal(30.0 / 60.0, ProjectHours.RoundedHours(entries, 15, RoundingMode.DailyTotal), 10);
+            Assert.Equal(45.0 / 60.0, ProjectHours.RoundedHours(entries, 15, RoundingMode.PerBooking), 10);
+        }
+
+        [Fact]
         public void RoundingOffKeepsNetSum()
         {
             Assert.Equal(90.0 / 60.0, ProjectHours.RoundedHours(new[] { 30, 60 }, 0), 10);

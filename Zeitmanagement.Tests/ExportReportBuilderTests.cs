@@ -576,6 +576,7 @@ namespace Zeitmanagement.Tests
         {
             var entries = new[] { E(1, "2026-10-05", "09:00", "09:25", "A") };   // 25 -> 30 bei 15 Minuten
             var options = Options("2026-10-01", "2026-10-31");
+            options.RoundingMode = RoundingMode.PerBooking;
 
             var report = Build(entries, options, Rounded("A", 15));
 
@@ -637,6 +638,7 @@ namespace Zeitmanagement.Tests
             };
             var options = Options("2026-10-01", "2026-10-31");
             options.RoundingMinutes = 30;
+            options.RoundingMode = RoundingMode.PerBooking;
 
             var report = Build(entries, options, Rounded("A", 15));
 
@@ -646,6 +648,25 @@ namespace Zeitmanagement.Tests
             Assert.Equal(65, report.RawTotalMinutes);
             Assert.Contains(report.Notes, n => n.Contains("Summe vor dieser Rundung: 1,25 h (1:15)"));
             Assert.DoesNotContain(report.Notes, n => n.Contains("Ungerundete Summe"));
+        }
+
+        [Fact]
+        public void By_default_the_daily_total_of_a_project_is_rounded_and_the_addition_sits_on_the_last_entry()
+        {
+            var entries = new[]
+            {
+                E(1, "2026-10-05", "09:00", "09:25", "A"),
+                E(2, "2026-10-05", "10:00", "10:40", "A"),   // Tagessumme 65 -> 75
+                E(3, "2026-10-06", "09:00", "09:05", "A")    // eigener Tag: 5 -> 15
+            };
+
+            var report = Build(entries, Options("2026-10-01", "2026-10-31"), Rounded("A", 15));
+
+            Assert.Equal(new[] { 25, 50, 15 }, report.Lines.Select(l => l.Minutes).ToArray());
+            Assert.Equal(new[] { 0, 10, 10 }, report.Lines.Select(l => l.RoundedUpMinutes).ToArray());
+            Assert.Equal(90, report.TotalMinutes);
+            Assert.Equal(2, report.RoundedUpCount);
+            Assert.Contains(report.Notes, n => n.Contains("+0:20 in 2 Tagessummen") && n.Contains("letzten Buchung des Tages"));
         }
 
         [Fact]

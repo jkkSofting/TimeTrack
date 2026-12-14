@@ -14,8 +14,8 @@ namespace Zeitmanagement.Helpers
         public bool IsExternal { get; set; }
         /// <summary>
         /// Rundungseinheit des Projekts in Minuten (0 = Aus; sonst 5, 10, 15, 60 - siehe <see cref="RoundingOptions"/>).
-        /// Die Buchung gilt für die gesamte Verrechnung als auf das nächste volle Vielfache aufgerundet; die
-        /// Aufrundung wird ans ENDE der Buchung gehängt (Start bleibt, Ende verlängert sich).
+        /// Je nach <see cref="RoundingMode"/> wird die Tagessumme des Projekts oder jede Buchung auf das nächste volle
+        /// Vielfache aufgerundet; die Aufrundung wird ans ENDE einer Buchung gehängt (Start bleibt, Ende verlängert sich).
         /// </summary>
         public int RoundingMinutes { get; set; }
         /// <summary>
@@ -243,6 +243,8 @@ namespace Zeitmanagement.Helpers
         public double CarriedOutMin => Days.Sum(d => d.CarriedOutMin);
         /// <summary>Höchste Arbeitszeit pro Woche in Minuten, mit der gerechnet wurde.</summary>
         public int MaxWeekMinutes { get; set; }
+        /// <summary>Worauf die Rundung der Projekte angewendet wurde.</summary>
+        public RoundingMode RoundingMode { get; set; }
         public double SapTotalMin => ExternalMin + InternalBookedMin;
         /// <summary>Am Monatsende nicht verrechneter Überschuss = tatsächliche Überstunden.</summary>
         public double LeftoverMin { get; set; }
@@ -267,8 +269,9 @@ namespace Zeitmanagement.Helpers
     /// <para>Grenzen: Ein Tag nimmt höchstens <see cref="MaxDayMinutes"/> Minuten Arbeit auf, eine Woche (Montag bis Sonntag)
     /// höchstens die eingestellten Wochenstunden. Was darüber liegt, wandert auf den nächsten Tag mit eigenen Buchungen. Die
     /// Tage werden der Reihe nach gefüllt, gekürzt wird also am Freitag bzw. am letzten Arbeitstag der Woche.</para>
-    /// <para>Rundung: Hat ein Projekt eine Rundungseinheit (<see cref="SapBookingInput.RoundingMinutes"/>), wird jede
-    /// Buchung vor allen Berechnungen am Ende auf das nächste volle Vielfache verlängert. Die Aufrundung gilt als
+    /// <para>Rundung: Hat ein Projekt eine Rundungseinheit (<see cref="SapBookingInput.RoundingMinutes"/>), wird vor allen
+    /// Berechnungen die Tagessumme des Projekts (oder, je nach <see cref="RoundingMode"/>, jede Buchung) auf das nächste
+    /// volle Vielfache verlängert, bei der Tagessumme am Ende der letzten Buchung des Projekts an diesem Tag. Die Aufrundung gilt als
     /// echte, abrechenbare Zeit (Abdeckung, Überschuss, Verwerfen, GrossMin usw.). Abschnitte hinter dem realen Ende
     /// tragen <see cref="SapSegment.IsRounding"/>. Arbeitszeit (Span, FirstStart/LastEnd) bleibt real.</para>
     /// </summary>
@@ -637,18 +640,22 @@ namespace Zeitmanagement.Helpers
         /// auf solchen Tagen und übertragene Zeit warten auf den nächsten Tag, der nicht zählt.
         /// </param>
         /// <param name="maxWeekHours">Höchste Arbeitszeit pro Woche (Montag bis Sonntag) in Stunden.</param>
+        /// <param name="roundingMode">Ob die Tagessumme je Projekt oder jede Buchung aufgerundet wird.</param>
         public static SapMonthResult Calculate(IEnumerable<SapBookingInput> inputs, DateTime? month, Func<DateTime, bool> isNonWorkingDay,
-            int maxWeekHours = DefaultMaxWeekHours)
+            int maxWeekHours = DefaultMaxWeekHours, RoundingMode roundingMode = RoundingMode.DailyTotal)
         {
-            var result = new SapMonthResult { MaxWeekMinutes = maxWeekHours * 60 };
+            var result = new SapMonthResult { MaxWeekMinutes = maxWeekHours * 60, RoundingMode = roundingMode };
             var weeks = new WeekBudget(result.MaxWeekMinutes);
             var monthProjects = new Dictionary<string, SapProjectResult>(StringComparer.OrdinalIgnoreCase);
             var pool = new SurplusPool();
             DateTime? poolMonth = null;
 
-            var byDay = inputs
-                .Where(x => x != null && x.EndMin > x.StartMin)
-                .Select(x => new { x.Date, Entry = ToEntry(x) })
+            var bookings = inputs.Where(x => x != null && x.EndMin > x.StartMin).ToList();
+            var added = RoundingOptions.AddedMinutesPerBooking(
+                bookings.Select(x => new RoundingItem(x.Project, x.Date, x.StartMin, x.EndMin - x.StartMin, x.RoundingMinutes)).ToList(),
+                roundingMode);
+            var byDay = bookings
+                .Select((x, i) => new { x.Date, Entry = ToEntry(x, added[i]) })
                 .GroupBy(x => x.Date.Date)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Entry).OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList());
 
@@ -1010,9 +1017,8 @@ namespace Zeitmanagement.Helpers
             return day;
         }
 
-        private static Entry ToEntry(SapBookingInput x)
+        private static Entry ToEntry(SapBookingInput x, int addedMin)
         {
-            int rounded = RoundingOptions.RoundUp(x.EndMin - x.StartMin, x.RoundingMinutes);
             return new Entry
             {
                 Project = x.Project,
@@ -1020,7 +1026,7 @@ namespace Zeitmanagement.Helpers
                 BookingId = x.BookingId,
                 StartMin = x.StartMin,
                 RealEndMin = x.EndMin,
-                EndMin = x.StartMin + rounded
+                EndMin = x.EndMin + addedMin
             };
         }
 

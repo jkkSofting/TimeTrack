@@ -166,8 +166,10 @@ namespace Zeitmanagement.Tests
                 E(1, "2026-10-05", "09:00", "09:25", "Projekt Alpha"),   // 25 -> 30
                 E(2, "2026-10-05", "10:00", "11:00", "Projekt Beta")
             };
+            var options = Options();
+            options.RoundingMode = RoundingMode.PerBooking;
 
-            var body = BodyText(PdfReportLayout.Build(ExportReportBuilder.Build(entries, projects, Options()), Meta()));
+            var body = BodyText(PdfReportLayout.Build(ExportReportBuilder.Build(entries, projects, options), Meta()));
 
             Assert.Contains("real 0:25 · +0:05", body);
             Assert.Contains("davon +0:05 aufgerundet (Rundung 15 min)", body);

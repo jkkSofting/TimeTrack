@@ -285,7 +285,7 @@ namespace Zeitmanagement.Tests
         [Fact]
         public void Rounded_up_minutes_sum_per_project_day_and_month()
         {
-            var result = SapBookingCalculator.Calculate(new[]
+            var result = PerBooking(new[]
             {
                 In("A", true, M(9, 0), M(9, 2), 15),                          // +13
                 In("A", true, M(10, 0), M(10, 17), 15),                       // +13
@@ -307,6 +307,52 @@ namespace Zeitmanagement.Tests
             // Rundung ist in der Bruttozeit enthalten
             Assert.Equal(15 + 30 + 60 + 10, result.GrossMin);
             Assert.Equal(result.Days.Sum(d => d.SpanMin), result.SpanMin);
+        }
+
+        private static SapMonthResult PerBooking(SapBookingInput[] inputs)
+        {
+            return SapBookingCalculator.Calculate(inputs, null, null, roundingMode: RoundingMode.PerBooking);
+        }
+
+        // ---------- Tagessumme (Standard) ----------
+
+        [Fact]
+        public void By_default_the_daily_total_per_project_is_rounded_once()
+        {
+            var d = OneDay(
+                In("A", true, M(9, 0), M(9, 2), 15),
+                In("A", true, M(10, 0), M(10, 17), 15));    // 19 min am Tag -> 30
+
+            Assert.Equal(11, d.RoundedUpMin);
+            Assert.Equal(30, d.ExternalMin);
+            Assert.All(d.Segments.Where(s => s.IsRounding), s => Assert.True(s.StartMin >= M(10, 17)));
+            Assert.Equal(M(10, 28), d.SapEndMin);           // die Aufrundung hängt hinter der letzten Buchung
+        }
+
+        [Fact]
+        public void Daily_total_is_rounded_per_project_and_per_day()
+        {
+            var result = SapBookingCalculator.Calculate(new[]
+            {
+                In("A", true, M(9, 0), M(9, 5), 15),
+                In("B", true, M(10, 0), M(10, 5), 15),
+                In("A", true, M(9, 0), M(9, 5), 15, Day.AddDays(1))
+            });
+
+            Assert.Equal(RoundingMode.DailyTotal, result.RoundingMode);
+            Assert.Equal(20, result.Days[0].RoundedUpMin);
+            Assert.Equal(10, result.Days[1].RoundedUpMin);
+        }
+
+        [Fact]
+        public void A_full_daily_total_is_not_rounded_even_if_its_bookings_are_uneven()
+        {
+            var d = OneDay(
+                In("A", true, M(9, 0), M(9, 7), 15),
+                In("A", true, M(10, 0), M(10, 8), 15));
+
+            Assert.Equal(0, d.RoundedUpMin);
+            Assert.Equal(15, d.ExternalMin);
         }
 
         [Fact]
