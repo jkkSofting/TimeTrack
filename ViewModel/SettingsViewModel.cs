@@ -28,6 +28,20 @@ namespace Zeitmanagement.ViewModel
         public override string ToString() => Label;
     }
 
+    internal sealed class RoundingModeOption
+    {
+        public RoundingModeOption(RoundingMode value, string label)
+        {
+            Value = value;
+            Label = label;
+        }
+
+        public RoundingMode Value { get; }
+        public string Label { get; }
+
+        public override string ToString() => Label;
+    }
+
     /// <summary>A theme as offered in the settings, with previews of its light and dark variant.</summary>
     internal class ThemeOption
     {
@@ -131,6 +145,15 @@ namespace Zeitmanagement.ViewModel
 
         public DelegateCommand AddVacationCommand { get; private set; }
 
+        // Grenzen erst beim Speichern, sonst würde schon beim Tippen eingegriffen.
+        private int _maxWeekHours = SapBookingCalculator.DefaultMaxWeekHours;
+        /// <summary>Höchste Arbeitszeit pro Woche; die SAP-Verrechnung bucht nicht mehr.</summary>
+        public int MaxWeekHours
+        {
+            get => _maxWeekHours;
+            set => SetProperty(ref _maxWeekHours, value);
+        }
+
         private void LoadCalendar()
         {
             var db = MainViewModel.DbInstance;
@@ -158,6 +181,20 @@ namespace Zeitmanagement.ViewModel
         {
             MainViewModel.DbInstance.DeleteVacation(period.Id);
             LoadCalendar();
+        }
+
+        public IReadOnlyList<RoundingModeOption> RoundingModeOptions { get; } = new List<RoundingModeOption>
+        {
+            new RoundingModeOption(RoundingMode.DailyTotal, "die Tagessumme je Kostenträger (Standard)"),
+            new RoundingModeOption(RoundingMode.PerBooking, "jede einzelne Buchung"),
+        };
+
+        private RoundingMode _selectedRoundingMode;
+        /// <summary>Worauf die Rundung der Projekte angewendet wird.</summary>
+        public RoundingMode SelectedRoundingMode
+        {
+            get => _selectedRoundingMode;
+            set => SetProperty(ref _selectedRoundingMode, value);
         }
 
         public IReadOnlyList<ThemeOption> ThemeOptions { get; } =
@@ -408,6 +445,11 @@ namespace Zeitmanagement.ViewModel
             PenguinMaxDelayMinutes = Properties.Settings.Default.PenguinMaxDelayMinutes;
             ShowUpdate(UpdateService.LatestUpdate);
             LoadCalendar();
+            if (MainViewModel.DbInstance != null)
+            {
+                MaxWeekHours = MainViewModel.DbInstance.GetMaxWeekHours();
+                SelectedRoundingMode = MainViewModel.DbInstance.GetRoundingMode();
+            }
 
             AvailableBackups.Clear();
             foreach (var backup in BackupHelper.GetAvailableBackups())
@@ -615,6 +657,10 @@ namespace Zeitmanagement.ViewModel
             Properties.Settings.Default.PenguinMinDelayMinutes = PenguinMinDelayMinutes;
             Properties.Settings.Default.PenguinMaxDelayMinutes = PenguinMaxDelayMinutes;
             Properties.Settings.Default.Save();
+
+            MaxWeekHours = TimeTracker.ClampWeekHours(MaxWeekHours);
+            MainViewModel.DbInstance?.SetMaxWeekHours(MaxWeekHours);
+            MainViewModel.DbInstance?.SetRoundingMode(SelectedRoundingMode);
 
             try
             {

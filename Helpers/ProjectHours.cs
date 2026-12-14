@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Zeitmanagement.Helpers
 {
@@ -15,7 +16,20 @@ namespace Zeitmanagement.Helpers
         }
 
         /// <summary>
-        /// Summe der Stunden, wenn jede Buchung einzeln auf die Rundung aufgerundet wird (wie in der SAP-Verrechnung).
+        /// Stunden je Projekt, aufgerundet wie in der SAP-Verrechnung (siehe <see cref="RoundingOptions.AddedMinutesPerBooking"/>).
+        /// Es werden die Buchungen aller Projekte zusammen gebraucht, weil sich Projekte mit gleichem Kostenträger die
+        /// Tagessumme teilen.
+        /// </summary>
+        public static Dictionary<string, double> RoundedHoursByProject(IReadOnlyList<RoundingItem> bookings, RoundingMode mode)
+        {
+            var added = RoundingOptions.AddedMinutesPerBooking(bookings, mode);
+            return Enumerable.Range(0, bookings.Count)
+                .GroupBy(i => bookings[i].Project ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Sum(i => bookings[i].LengthMin + added[i]) / 60.0, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Summe der Stunden, wenn jeder Wert einzeln auf die Rundung aufgerundet wird.
         /// Rundung 0 = Aus, dann entspricht das Ergebnis der reinen Summe.
         /// </summary>
         public static double RoundedHours(IEnumerable<int> entryMinutes, int roundingMinutes)

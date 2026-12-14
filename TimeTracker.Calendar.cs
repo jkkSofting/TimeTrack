@@ -5,12 +5,15 @@ using System.Data.SQLite;
 using System.Globalization;
 using Zeitmanagement.Helpers;
 
-// Arbeitskalender: Bundesland für die gesetzlichen Feiertage und eingetragener Urlaub. Beides liegt in derselben Datenbank wie die
-// Zeiterfassung, damit Sicherungen es mitnehmen. Die Zeiterfassungstabellen bleiben unberührt; Urlaub ändert keine Buchungen,
-// er verhindert nur, dass die SAP-Verrechnung Arbeitszeit auf diese Tage überträgt.
+// Arbeitskalender: Bundesland für die gesetzlichen Feiertage, eingetragener Urlaub und die höchste Wochenarbeitszeit. Alles liegt
+// in derselben Datenbank wie die Zeiterfassung, damit Sicherungen es mitnehmen. Die Zeiterfassungstabellen bleiben unberührt;
+// keine dieser Angaben ändert Buchungen, sie wirken nur auf die SAP-Verrechnung.
 public sealed partial class TimeTracker
 {
     private const string StateKey = "bundesland";
+    private const string MaxWeekHoursKey = "max_wochenstunden";
+    /// <summary>Stunden einer ganzen Woche; mehr lässt sich nicht einstellen.</summary>
+    internal const int HoursPerWeek = 168;
     private const string DateFormat = "yyyy-MM-dd";
 
     /// <summary>Legt die Urlaubstabelle an (idempotent, nur additiv). Läuft innerhalb der Transaktion von <see cref="EnsureSchema"/>.</summary>
@@ -99,6 +102,38 @@ public sealed partial class TimeTracker
             cmd.Parameters.AddWithValue("@v", GermanHolidays.NormalizeState(code));
             cmd.ExecuteNonQuery();
         }
+    }
+
+    /// <summary>Höchste Arbeitszeit pro Woche in Stunden (1 bis <see cref="HoursPerWeek"/>).</summary>
+    internal int GetMaxWeekHours()
+    {
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT value FROM app_settings WHERE key = @k;";
+            cmd.Parameters.AddWithValue("@k", MaxWeekHoursKey);
+            var text = Convert.ToString(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours)
+                ? ClampWeekHours(hours)
+                : SapBookingCalculator.DefaultMaxWeekHours;
+        }
+    }
+
+    internal void SetMaxWeekHours(int hours)
+    {
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText =
+            @"INSERT INTO app_settings (key, value) VALUES (@k, @v)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+            cmd.Parameters.AddWithValue("@k", MaxWeekHoursKey);
+            cmd.Parameters.AddWithValue("@v", ClampWeekHours(hours).ToString(CultureInfo.InvariantCulture));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    internal static int ClampWeekHours(int hours)
+    {
+        return Math.Max(1, Math.Min(HoursPerWeek, hours));
     }
 
     /// <summary>Alle Urlaubszeiträume, nach Beginn sortiert.</summary>

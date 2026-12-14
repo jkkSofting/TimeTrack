@@ -103,6 +103,36 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
+        public void Max_week_hours_default_to_48_and_round_trip_within_bounds()
+        {
+            using (var t = new TestDb())
+            {
+                Assert.Equal(48, t.Db.GetMaxWeekHours());
+                t.Db.SetMaxWeekHours(40);
+                t.Restart();
+                Assert.Equal(40, t.Db.GetMaxWeekHours());
+                t.Db.SetMaxWeekHours(0);
+                Assert.Equal(1, t.Db.GetMaxWeekHours());
+                t.Db.SetMaxWeekHours(1000);
+                Assert.Equal(168, t.Db.GetMaxWeekHours());
+            }
+        }
+
+        [Fact]
+        public void Rounding_mode_defaults_to_the_daily_total_and_round_trips()
+        {
+            using (var t = new TestDb())
+            {
+                Assert.Equal(RoundingMode.DailyTotal, t.Db.GetRoundingMode());
+                t.Db.SetRoundingMode(RoundingMode.PerBooking);
+                t.Restart();
+                Assert.Equal(RoundingMode.PerBooking, t.Db.GetRoundingMode());
+                t.Db.SetRoundingMode(RoundingMode.DailyTotal);
+                Assert.Equal(RoundingMode.DailyTotal, t.Db.GetRoundingMode());
+            }
+        }
+
+        [Fact]
         public void Vacation_can_be_added_listed_and_deleted()
         {
             using (var t = new TestDb())

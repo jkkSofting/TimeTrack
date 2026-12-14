@@ -262,7 +262,7 @@ namespace Zeitmanagement.Helpers
                 text.Format.Font.Size = 8;
                 text.Format.Font.Color = Muted;
                 text.AddText("Davon aufgerundet (Rundung je Projekt): +" + Hours(report.RoundedUpTotalMinutes, options.DurationFormat) +
-                             " in " + ExportFormat.Plural(report.RoundedUpCount, "Buchung", "Buchungen"));
+                             " in " + ExportReportBuilder.RoundedUpCountText(report));
             }
             table.TopPadding = 6;
             table.BottomPadding = 6;

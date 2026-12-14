@@ -78,9 +78,7 @@ namespace Zeitmanagement.Helpers
                     continue;
                 }
 
-                // Rundung je Projekt zuerst (wie in der SAP-Verrechnung, immer aufwärts), danach die optionale globale Rundung.
                 var projectUnit = options.ApplyProjectRounding && project != null ? RoundingOptions.Normalize(project.RundungMinuten) : 0;
-                var projectMinutes = RoundingOptions.RoundUp(rawMinutes, projectUnit);
 
                 report.Lines.Add(new ExportLine
                 {
@@ -91,8 +89,6 @@ namespace Zeitmanagement.Helpers
                     End = ExportFormat.TimeOfDay(endMinute),
                     RawMinutes = rawMinutes,
                     ProjectRoundingMinutes = projectUnit,
-                    RoundedUpMinutes = projectMinutes - rawMinutes,
-                    Minutes = Round(projectMinutes, options.RoundingMinutes),
                     Overnight = endMinute < startMinute,
                     Project = projectName,
                     Customer = project?.Kunde ?? string.Empty,
@@ -100,6 +96,17 @@ namespace Zeitmanagement.Helpers
                     IsExternal = external,
                     Description = (entry.Beschreibung ?? string.Empty).Trim()
                 });
+            }
+
+            // Rundung je Projekt zuerst (wie in der SAP-Verrechnung, immer aufwärts), danach die optionale globale Rundung.
+            var added = RoundingOptions.AddedMinutesPerBooking(
+                report.Lines.Select(l => new RoundingItem(l.Project, l.Carrier, l.IsExternal, l.Date, l.StartMinute, l.RawMinutes, l.ProjectRoundingMinutes)).ToList(),
+                options.RoundingMode);
+            for (var i = 0; i < report.Lines.Count; i++)
+            {
+                var line = report.Lines[i];
+                line.RoundedUpMinutes = added[i];
+                line.Minutes = Round(line.RawMinutes + added[i], options.RoundingMinutes);
             }
 
             var ordered = report.Lines
@@ -360,7 +367,10 @@ namespace Zeitmanagement.Helpers
             if (report.RoundedUpTotalMinutes > 0)
             {
                 report.Notes.Add("Enthält Aufrundungen je Projekt (Projekte → Rundung): +" + ExportFormat.Clock(report.RoundedUpTotalMinutes) +
-                                 " in " + ExportFormat.Plural(report.RoundedUpCount, "Buchung", "Buchungen") + ". " +
+                                 " in " + RoundedUpCountText(report) + ". " +
+                                 (options.RoundingMode == RoundingMode.DailyTotal
+                                     ? "Aufgerundet ist die Tagessumme je Kostenträger; der Zusatz steht bei seiner letzten Buchung des Tages. "
+                                     : string.Empty) +
                                  "Reale Summe: " + ExportFormat.Decimal(report.RawTotalMinutes) + " h (" + ExportFormat.Clock(report.RawTotalMinutes) + ").");
             }
 
@@ -384,6 +394,14 @@ namespace Zeitmanagement.Helpers
                     ? "1 Buchung mit nicht lesbaren Zeiten ist nicht enthalten."
                     : report.Skipped.Count + " Buchungen mit nicht lesbaren Zeiten sind nicht enthalten.");
             }
+        }
+
+        /// <summary>Wie oft aufgerundet wurde, z. B. "3 Tagessummen" oder "3 Buchungen".</summary>
+        internal static string RoundedUpCountText(ExportReport report)
+        {
+            return report.Options.RoundingMode == RoundingMode.DailyTotal
+                ? ExportFormat.Plural(report.RoundedUpCount, "Tagessumme", "Tagessummen")
+                : ExportFormat.Plural(report.RoundedUpCount, "Buchung", "Buchungen");
         }
 
         /// <summary>Prüft am Angezeigten, ob die Summe der gerundeten Zeilen von der gerundeten Gesamtsumme abweicht.</summary>

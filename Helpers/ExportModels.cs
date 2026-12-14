@@ -71,8 +71,10 @@ namespace Zeitmanagement.Helpers
         public ExportDurationFormat DurationFormat { get; set; }
         /// <summary>Dauer je Buchung auf dieses Vielfache von Minuten runden (kaufmännisch); 0 = nicht runden.</summary>
         public int RoundingMinutes { get; set; }
-        /// <summary>Dauer je Buchung auf die Rundungseinheit ihres Projekts aufrunden (Projekte → Rundung, wie in der SAP-Verrechnung).</summary>
+        /// <summary>Auf die Rundungseinheit der Projekte aufrunden (Projekte → Rundung, wie in der SAP-Verrechnung).</summary>
         public bool ApplyProjectRounding { get; set; }
+        /// <summary>Ob dabei die Tagessumme je Kostenträger oder jede Buchung aufgerundet wird.</summary>
+        public RoundingMode RoundingMode { get; set; }
         /// <summary>Uhrzeiten Von/Bis zeigen; aus = nur die Dauer.</summary>
         public bool ShowTimes { get; set; }
         /// <summary>Projekt-Spalte zeigen; <c>null</c> = automatisch, wenn mehr als ein Projekt im Nachweis steht.</summary>

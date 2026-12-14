@@ -252,6 +252,35 @@ public sealed partial class TimeTracker : IDisposable
         }
     }
 
+    private const string RoundingModeKey = "rundung_modus";
+    private const string RoundingPerBookingValue = "buchung";
+    private const string RoundingDailyTotalValue = "tagessumme";
+
+    /// <summary>Worauf die Rundung der Projekte angewendet wird; ohne Eintrag auf die Tagessumme.</summary>
+    public RoundingMode GetRoundingMode()
+    {
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT value FROM app_settings WHERE key = @k;";
+            cmd.Parameters.AddWithValue("@k", RoundingModeKey);
+            var value = Convert.ToString(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            return value == RoundingPerBookingValue ? RoundingMode.PerBooking : RoundingMode.DailyTotal;
+        }
+    }
+
+    public void SetRoundingMode(RoundingMode mode)
+    {
+        using (var cmd = _conn.CreateCommand())
+        {
+            cmd.CommandText =
+            @"INSERT INTO app_settings (key, value) VALUES (@k, @v)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+            cmd.Parameters.AddWithValue("@k", RoundingModeKey);
+            cmd.Parameters.AddWithValue("@v", mode == RoundingMode.PerBooking ? RoundingPerBookingValue : RoundingDailyTotalValue);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     // ---------- Projekte ----------
 
     /// <summary>

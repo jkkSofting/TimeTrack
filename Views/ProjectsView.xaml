@@ -133,7 +133,7 @@
                                     GroupName="ProjectsHoursMode"
                                     IsChecked="{Binding ShowRoundedHours, Mode=TwoWay}"
                                     Style="{StaticResource Segment}"
-                                    ToolTip="Jede Buchung auf die Rundung des Projekts aufgerundet, wie in der SAP-Verrechnung" />
+                                    ToolTip="Auf die Rundung des Projekts aufgerundet, wie in der SAP-Verrechnung (Tagessumme oder jede Buchung: siehe Einstellungen)" />
                             </StackPanel>
                         </Border>
                         <TextBlock
