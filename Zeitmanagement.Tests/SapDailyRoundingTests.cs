@@ -42,6 +42,50 @@ namespace Zeitmanagement.Tests
         }
 
         [Theory]
+        [InlineData(0, 0)]      // zusammen begonnen
+        [InlineData(3, 0)]      // extern später begonnen, zusammen aufgehört
+        [InlineData(1, 2)]      // extern mitten in der internen Zeit
+        public void Rounded_external_time_covers_the_parallel_internal_time(int lead, int tail)
+        {
+            // 15 min intern, parallel 12 min extern (13 min im letzten Fall ohne Rest): extern zählt 15 und deckt alles ab
+            var r = SapBookingCalculator.Calculate(new[]
+            {
+                In(Mon, 9 * 60, 15, "Int", external: false),
+                In(Mon, 9 * 60 + lead, 15 - lead - tail, "Ext")
+            });
+
+            var day = r.Days.Single();
+            Assert.Equal(15, Booked(day, "Ext"));
+            Assert.Equal(0, Booked(day, "Int"));
+            Assert.Equal(15, day.SapTotalMin);
+            Assert.Equal(15, day.CoveredByExternalMin);
+            Assert.Equal(9 * 60 + 15, day.SapEndMin);
+        }
+
+        [Fact]
+        public void Internal_time_beyond_the_rounded_external_time_is_still_booked()
+        {
+            // 20 min intern, parallel 12 min extern: 15 min gedeckt, 5 min intern bleiben und werden gerundet
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 540, 20, "Int", external: false), In(Mon, 540, 12, "Ext") });
+
+            var day = r.Days.Single();
+            Assert.Equal(15, Booked(day, "Ext"));
+            Assert.Equal(15, Booked(day, "Int"));
+            Assert.Equal(15, day.CoveredByExternalMin);
+        }
+
+        [Fact]
+        public void Rounded_external_time_does_not_cover_internal_time_worked_separately()
+        {
+            var r = SapBookingCalculator.Calculate(new[] { In(Mon, 540, 15, "Int", external: false), In(Mon, 600, 12, "Ext") });
+
+            var day = r.Days.Single();
+            Assert.Equal(15, Booked(day, "Ext"));
+            Assert.Equal(15, Booked(day, "Int"));
+            Assert.Equal(0, day.CoveredByExternalMin);
+        }
+
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public void Time_over_ten_hours_is_added_to_the_next_day_before_rounding(bool external)

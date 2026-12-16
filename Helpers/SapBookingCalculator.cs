@@ -282,7 +282,8 @@ namespace Zeitmanagement.Helpers
     /// (Tagesgrenze, Abdeckung, Überschuss). Erst am Ende wird je Kostenträger und Typ addiert, was an diesem Tag zu buchen ist,
     /// samt Übertrag, und die Summe gerundet (<c>RoundDay</c>). Ein Tag bleibt dabei in seiner Grenze: Jede Zeile behält ihre
     /// vollen Einheiten, aufgerundet werden die Zeilen mit der meisten Zeit zuerst, solange eine Einheit hineinpasst. Der Rest
-    /// der übrigen Zeilen wandert auf den nächsten Arbeitstag und wird dort vor dem Runden dazugezählt.</para>
+    /// der übrigen Zeilen wandert auf den nächsten Arbeitstag und wird dort vor dem Runden dazugezählt. Aufgerundete externe
+    /// Zeit deckt interne Zeit ab, die parallel zu ihr lief.</para>
     /// <para>Rundung je Buchung (<see cref="RoundingMode.PerBooking"/>): Jede Buchung wird vor allen Berechnungen verlängert, die
     /// Aufrundung gilt als echte Zeit; kommt Übertrag auf einen Tag, bleiben die Zeilen volle Einheiten (<c>RoundLines</c>).</para>
     /// <para>Aufgerundete Zeit trägt <see cref="SapSegment.IsRounding"/>. Arbeitszeit (Span, FirstStart/LastEnd) bleibt real.</para>
@@ -863,20 +864,100 @@ namespace Zeitmanagement.Helpers
             day.SurplusExtendedMin = surplusExt;
         }
 
-        /// <summary>Eine Zeile der SAP-Verrechnung an einem Tag, deren Summe keine volle Rundungseinheit ist.</summary>
+        /// <summary>Eine Zeile der SAP-Verrechnung mit Rundung an einem Tag.</summary>
         private sealed class OpenLine
         {
             public List<SapProjectResult> Projects;
             public int Unit;
-            public int Minutes;
+            public bool IsExternal => Projects[0].IsExternal;
+            public int Minutes => (int)Math.Round(Projects.Sum(p => p.BookedMin));
             public int Rest => Minutes % Unit;
+        }
+
+        /// <summary>Gebuchte interne Zeit, die aufgerundete externe Zeit abdeckt.</summary>
+        private sealed class Cover
+        {
+            public SapSegment Segment;
+            public int Minutes;
+            /// <summary>true = vom Anfang des Abschnitts her (die externe Buchung liegt davor), sonst von seinem Ende her.</summary>
+            public bool FromStart;
+        }
+
+        /// <summary>
+        /// Die zu buchende interne Zeit, die eine externe Zeile mit ihrer Aufrundung abdecken kann (höchstens
+        /// <paramref name="max"/> Minuten): der Rest interner Buchungen, neben denen eine externe Buchung der Zeile lief.
+        /// Getrennt gearbeitete interne Zeit gehört nicht dazu.
+        /// </summary>
+        private static List<Cover> CoverableBy(List<Entry> entries, SapDayResult day, OpenLine line, int max)
+        {
+            var result = new List<Cover>();
+            if (!line.IsExternal) return result;
+            var external = entries.Where(e => line.Projects.Any(p => Same(p.Project, e.Project))).ToList();
+            foreach (var s in day.Segments.Where(s => s.Kind == SapSegmentKind.InternalBooked && !s.IsRounding).OrderBy(s => s.StartMin))
+            {
+                if (max <= 0) break;
+                var beside = external.FirstOrDefault(x => entries.Any(i => !i.IsExternal && Same(i.Project, s.Project)
+                    && i.StartMin <= s.StartMin && i.EndMin >= s.EndMin && x.StartMin < i.EndMin && x.EndMin > i.StartMin));
+                if (beside == null) continue;
+                int take = (int)Math.Round(Math.Min(max, s.EndMin - s.StartMin));
+                if (take <= 0) continue;
+                result.Add(new Cover { Segment = s, Minutes = take, FromStart = beside.EndMin <= s.StartMin });
+                max -= take;
+            }
+            return result;
+        }
+
+        /// <summary>Um wie viel die vollen Einheiten aller Zeilen sinken (≤ 0), wenn diese interne Zeit entfällt.</summary>
+        private static int FloorChange(List<OpenLine> open, List<Cover> covers)
+        {
+            int change = 0;
+            foreach (var group in covers.GroupBy(c => open.FirstOrDefault(l => l.Projects.Any(p => Same(p.Project, c.Segment.Project)))))
+            {
+                int minutes = group.Sum(c => c.Minutes);
+                var line = group.Key;
+                // Ohne Rundung zählt jede Minute, sonst nur die vollen Einheiten
+                if (line == null) change -= minutes;
+                else change += (line.Minutes - minutes) / line.Unit * line.Unit - (line.Minutes - line.Rest);
+            }
+            return change;
+        }
+
+        /// <summary>Die interne Zeit entfällt, an ihrer Stelle steht parallel die aufgerundete externe Zeit.</summary>
+        private static void ApplyCover(SapDayResult day, Cover cover, SapSegment external)
+        {
+            var s = cover.Segment;
+            double from = cover.FromStart ? s.StartMin : s.EndMin - cover.Minutes;
+            double to = from + cover.Minutes;
+            if (s.EndMin - s.StartMin > cover.Minutes + Eps)
+            {
+                if (cover.FromStart) s.StartMin = to;
+                else s.EndMin = from;
+                day.Segments.Add(new SapSegment
+                {
+                    Project = s.Project, Lane = s.Lane, StartMin = from, EndMin = to, Kind = SapSegmentKind.InternalCoveredByExternal,
+                    IsCarried = s.IsCarried, CarriedFrom = s.CarriedFrom, CarryReason = s.CarryReason
+                });
+            }
+            else s.Kind = SapSegmentKind.InternalCoveredByExternal;
+
+            var project = day.Projects.First(p => Same(p.Project, s.Project));
+            project.BookedMin -= cover.Minutes;
+            project.CoveredByExternalMin += cover.Minutes;
+            day.InternalBookedMin -= cover.Minutes;
+            day.CoveredByExternalMin += cover.Minutes;
+            day.Segments.Add(new SapSegment
+            {
+                Project = external.Project, Lane = external.Lane, StartMin = from, EndMin = to,
+                Kind = SapSegmentKind.External, IsRounding = true
+            });
         }
 
         /// <summary>
         /// Rundet am Ende des Tages je Kostenträger und Typ die Summe dessen, was an diesem Tag zu buchen ist (eigene Zeit,
         /// Übertrag und abgebauter Überschuss). Der Tag bleibt in seiner Grenze: Jede Zeile behält ihre vollen Einheiten, die
         /// Zeilen mit der meisten Zeit werden zuerst aufgerundet, solange noch eine Einheit hineinpasst. Bei den übrigen wandert
-        /// der Rest auf den nächsten Arbeitstag (<see cref="DayPlan.Deferred"/>). Rückgabe: ob etwas geändert wurde.
+        /// der Rest auf den nächsten Arbeitstag (<see cref="DayPlan.Deferred"/>). Aufgerundete externe Zeit deckt parallel
+        /// gelaufene interne Zeit ab (<see cref="CoverableBy"/>). Rückgabe: ob etwas geändert wurde.
         /// </summary>
         private static bool RoundDay(DayPlan plan, List<Entry> entries, SapDayResult day, Dictionary<string, Entry> projectInfo)
         {
@@ -887,26 +968,34 @@ namespace Zeitmanagement.Helpers
                 .Select(g => new OpenLine
                 {
                     Projects = g.ToList(),
-                    Unit = g.Max(p => projectInfo[p.Project].Unit),
-                    Minutes = (int)Math.Round(g.Sum(p => p.BookedMin))
+                    Unit = g.Max(p => projectInfo[p.Project].Unit)
                 })
-                .Where(l => l.Rest != 0)
-                .OrderByDescending(l => l.Minutes)
+                .ToList();
+            if (open.All(l => l.Rest == 0)) return false;
+
+            // Zuerst zählen überall nur die vollen Einheiten, dann wird verteilt, was bis zur Grenze noch frei ist. Externe
+            // Zeilen, die interne Zeit abdecken können, kommen zuerst: Das Abdecken ändert die internen Summen.
+            int total = (int)Math.Round(day.SapTotalMin) - open.Sum(l => l.Rest);
+            var ordered = open
+                .OrderByDescending(l => l.Rest != 0 && CoverableBy(entries, day, l, l.Unit - l.Rest).Count > 0)
+                .ThenByDescending(l => l.Minutes)
                 .ThenBy(l => entries.Where(e => l.Projects.Any(p => Same(p.Project, e.Project))).Select(e => e.StartMin).DefaultIfEmpty(int.MaxValue).Min())
                 .ThenBy(l => l.Projects[0].Project, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
-            if (open.Count == 0) return false;
-
-            // Zuerst zählen überall nur die vollen Einheiten, dann wird verteilt, was bis zur Grenze noch frei ist
-            int total = (int)Math.Round(day.SapTotalMin) - open.Sum(l => l.Rest);
-            var up = new List<OpenLine>();
+            var up = new List<Tuple<OpenLine, List<Cover>>>();
             var down = new List<OpenLine>();
-            foreach (var line in open)
+            foreach (var line in ordered)
             {
-                if (total + line.Unit <= plan.LimitMin)
+                if (line.Rest == 0) continue;
+                var covers = CoverableBy(entries, day, line, line.Unit - line.Rest);
+                int change = FloorChange(open, covers);
+                if (total + line.Unit + change <= plan.LimitMin)
                 {
-                    total += line.Unit;
-                    up.Add(line);
+                    total += line.Unit + change;
+                    var segment = day.Segments.LastOrDefault(s => !s.IsRounding && line.Projects.Any(p => Same(p.Project, s.Project)));
+                    foreach (var cover in covers)
+                        ApplyCover(day, cover, segment);
+                    up.Add(Tuple.Create(line, covers));
                 }
                 else down.Add(line);
             }
@@ -918,8 +1007,9 @@ namespace Zeitmanagement.Helpers
             // Die Zeitleiste wird dabei nie länger als die Grenze des Tages (abgedeckte Zeit zählt zur Anwesenheit, wird aber
             // nicht gebucht: dann kann vor der gebuchten Zeit die Anwesenheit an die Grenze stoßen)
             int toPlace = (int)Math.Round(Math.Max(0, plan.LimitMin - Coverage(TimelineOf(day)) - day.SurplusExtendedMin));
-            foreach (var line in up)
+            foreach (var item in up)
             {
+                var line = item.Item1;
                 int add = line.Unit - line.Rest;
                 var last = day.Segments
                     .Where(s => !s.IsRounding && line.Projects.Any(p => Same(p.Project, s.Project)))
@@ -932,7 +1022,8 @@ namespace Zeitmanagement.Helpers
                 project.RoundedUpMin += add;
                 day.RoundedUpMin += add;
 
-                int place = Math.Min(add, toPlace);
+                // Was interne Zeit abdeckt, liegt schon parallel zu ihr auf der Zeitleiste
+                int place = Math.Min(add - item.Item2.Sum(c => c.Minutes), toPlace);
                 toPlace -= place;
                 if (place > 0 && last != null)
                     PlaceRounding(plan, day, last, project, place);

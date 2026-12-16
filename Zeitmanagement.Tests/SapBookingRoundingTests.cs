@@ -217,17 +217,17 @@ namespace Zeitmanagement.Tests
             Assert.Equal(5, plain.CoveredByExternalMin);
             Assert.Equal(10, plain.InternalBookedMin);
 
-            // Die Aufrundung der Tagessumme deckt nichts zusätzlich ab: sie kommt erst am Ende dazu
+            // extern auf 15 aufgerundet: deckt 5 weitere Minuten der parallel begonnenen internen Zeit ab
             var rounded = OneDay(
                 In("Ext", true, M(9, 0), M(9, 10), 15),
                 In("Int", false, M(9, 5), M(9, 20), 0));
-            Assert.Equal(5, rounded.CoveredByExternalMin);
-            Assert.Equal(10, rounded.InternalBookedMin);
+            Assert.Equal(10, rounded.CoveredByExternalMin);
+            Assert.Equal(5, rounded.InternalBookedMin);
             Assert.Equal(15, rounded.ExternalMin);
-            Assert.Equal(M(9, 25), rounded.SapEndMin);
+            Assert.Equal(M(9, 20), rounded.SapEndMin);
 
             Assert.All(rounded.Segments.Where(s => s.Project == "Int"), s => Assert.False(s.IsRounding));
-            Assert.Contains(rounded.Segments, s => s.Project == "Ext" && s.IsRounding && s.StartMin == M(9, 20) && s.EndMin == M(9, 25));
+            Assert.Contains(rounded.Segments, s => s.Project == "Ext" && s.IsRounding && s.StartMin == M(9, 10) && s.EndMin == M(9, 15));
         }
 
         [Fact]
