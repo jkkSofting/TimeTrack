@@ -75,6 +75,8 @@ namespace Zeitmanagement.Helpers
         public DateTime? CarriedFrom { get; set; }
         /// <summary>Warum der Abschnitt den Tag <see cref="CarriedFrom"/> verlassen hat.</summary>
         public SapCarryReason CarryReason { get; set; }
+        /// <summary>Externer Abschnitt, der parallel zu einem anderen externen Projekt lief und hier nicht gebucht wird (Überschuss).</summary>
+        public bool IsDonated { get; set; }
     }
 
     /// <summary>Zeitraum, in dem Überschuss entsteht (mehrere externe Projekte laufen parallel).</summary>
@@ -104,6 +106,11 @@ namespace Zeitmanagement.Helpers
         public double SurplusDonatedMin { get; set; }
         /// <summary>Überschuss dieses Projekts, der an diesem Tag gebucht wurde (in BookedMin enthalten), auch der von früheren Tagen.</summary>
         public double SurplusBookedMin { get; set; }
+        /// <summary>
+        /// Rest unter der vollen Rundungseinheit, der nicht mehr in den Tag passte und auf den nächsten Arbeitstag wandert
+        /// (nicht mehr in GrossMin und BookedMin enthalten; nur bei <see cref="RoundingMode.DailyTotal"/>).
+        /// </summary>
+        public double DeferredMin { get; set; }
     }
 
     /// <summary>Ergänzte Pause an einer Stelle der Zeitleiste.</summary>
@@ -271,12 +278,14 @@ namespace Zeitmanagement.Helpers
     /// <para>Grenzen: Ein Tag nimmt höchstens <see cref="MaxDayMinutes"/> Minuten Arbeit auf, eine Woche (Montag bis Sonntag)
     /// höchstens die eingestellten Wochenstunden. Was darüber liegt, wandert auf den nächsten Tag mit eigenen Buchungen. Die
     /// Tage werden der Reihe nach gefüllt, gekürzt wird also am Freitag bzw. am letzten Arbeitstag der Woche.</para>
-    /// <para>Rundung: Hat ein Projekt eine Rundungseinheit (<see cref="SapBookingInput.RoundingMinutes"/>), wird vor allen
-    /// Berechnungen die Tagessumme des Kostenträgers (oder, je nach <see cref="RoundingMode"/>, jede Buchung) auf das nächste
-    /// volle Vielfache verlängert, bei der Tagessumme am Ende der letzten Buchung des Kostenträgers an diesem Tag. Die Aufrundung gilt als
-    /// echte, abrechenbare Zeit (Abdeckung, Überschuss, Verwerfen, GrossMin usw.). Abschnitte hinter dem realen Ende
-    /// tragen <see cref="SapSegment.IsRounding"/>. Arbeitszeit (Span, FirstStart/LastEnd) bleibt real.
-    /// Kommt Übertrag auf einen Tag, gilt die Rundung für die Summe aus eigener Zeit und Übertrag (<c>RoundLines</c>).</para>
+    /// <para>Rundung der Tagessumme (<see cref="RoundingMode.DailyTotal"/>): Der Tag wird zuerst mit den echten Zeiten berechnet
+    /// (Tagesgrenze, Abdeckung, Überschuss). Erst am Ende wird je Kostenträger und Typ addiert, was an diesem Tag zu buchen ist,
+    /// samt Übertrag, und die Summe gerundet (<c>RoundDay</c>). Ein Tag bleibt dabei in seiner Grenze: Jede Zeile behält ihre
+    /// vollen Einheiten, aufgerundet werden die Zeilen mit der meisten Zeit zuerst, solange eine Einheit hineinpasst. Der Rest
+    /// der übrigen Zeilen wandert auf den nächsten Arbeitstag und wird dort vor dem Runden dazugezählt.</para>
+    /// <para>Rundung je Buchung (<see cref="RoundingMode.PerBooking"/>): Jede Buchung wird vor allen Berechnungen verlängert, die
+    /// Aufrundung gilt als echte Zeit; kommt Übertrag auf einen Tag, bleiben die Zeilen volle Einheiten (<c>RoundLines</c>).</para>
+    /// <para>Aufgerundete Zeit trägt <see cref="SapSegment.IsRounding"/>. Arbeitszeit (Span, FirstStart/LastEnd) bleibt real.</para>
     /// </summary>
     internal static class SapBookingCalculator
     {
@@ -430,6 +439,8 @@ namespace Zeitmanagement.Helpers
             public bool BreakHandled;
             /// <summary>Zeit wurde auf den nächsten Tag geschoben, damit die Zeilen volle Rundungseinheiten bleiben.</summary>
             public bool Trimmed;
+            /// <summary>Beim Runden der Tagessumme (nach der Berechnung des Tages) auf den nächsten Tag verschobene Zeit.</summary>
+            public List<Entry> Deferred = new List<Entry>();
         }
 
         /// <summary>Zusammenhängende belegte Zeitspannen (parallele Buchungen werden verschmolzen).</summary>
@@ -517,12 +528,12 @@ namespace Zeitmanagement.Helpers
         }
 
         /// <summary>
-        /// Bringt die Zeilen eines Tages, auf den Übertrag kommt oder von dem Zeit weggeht, wieder auf volle Rundungseinheiten:
-        /// Die Summe aus eigener Zeit und Übertrag wird aufgerundet, wenn das noch in die Grenze des Tages passt. Sonst wird sie
+        /// Nur bei Rundung je Buchung: Bringt die Zeilen eines Tages, auf den Übertrag kommt oder von dem Zeit weggeht, wieder auf
+        /// volle Rundungseinheiten. Die Summe aus eigener Zeit und Übertrag wird aufgerundet, wenn das noch in die Grenze des Tages passt. Sonst wird sie
         /// abgerundet, und der Rest wandert vor die übrige wartende Zeit (<paramref name="rest"/>) auf den nächsten Tag.
         /// Ob Zeit verschoben wurde, ist der Rückgabewert.
         /// </summary>
-        private static bool RoundLines(List<Entry> kept, List<Entry> rest, int limit, DateTime date, SapCarryReason reason, RoundingMode mode)
+        private static bool RoundLines(List<Entry> kept, List<Entry> rest, int limit, DateTime date, SapCarryReason reason)
         {
             var lines = kept.Where(e => e.Unit > 0)
                 .GroupBy(e => e.Line)
@@ -538,12 +549,6 @@ namespace Zeitmanagement.Helpers
             foreach (var line in lines)
             {
                 int unit = line.Max(e => e.Unit);
-                // Bei der Tagessumme wird die wirklich gearbeitete Zeit aus eigenen Buchungen und Übertrag einmal gerundet: die
-                // Aufrundung, die beide schon mitbringen, entfällt
-                if (mode == RoundingMode.DailyTotal && line.Any(e => e.Carried))
-                    foreach (var e in line)
-                        e.EndMin = e.RealEndMin;
-
                 int sum = line.Sum(e => e.EndMin - e.StartMin);
                 int add = RoundingOptions.AddedMinutes(sum, unit);
                 if (add == 0) continue;
@@ -599,10 +604,11 @@ namespace Zeitmanagement.Helpers
         /// Urlaub sind): Sie wartet auf den nächsten solchen Tag, und reicht der Tag nicht (ist er schon bei 10 Stunden voll),
         /// wandert der Rest wieder zum nächsten. Es entstehen keine Tage, die nur aus übertragener Zeit bestehen; Zeit, hinter
         /// der kein solcher Tag mehr kommt, bleibt unverrechnet.
-        /// <para>Die Zeilen eines Tages mit Übertrag oder Schnitt bleiben volle Rundungseinheiten (<see cref="RoundLines"/>): Der Tag
-        /// kann dadurch etwas unter seiner Grenze bleiben, die Grenze wird aber nicht überschritten.</para>
+        /// <para>Bei Rundung je Buchung bleiben die Zeilen eines Tages mit Übertrag oder Schnitt volle Rundungseinheiten
+        /// (<see cref="RoundLines"/>).</para>
         /// <para>Die Tage werden einzeln geliefert: Bevor der nächste geplant wird, muss der Aufrufer die Arbeitszeit des
-        /// gelieferten Tages in <paramref name="weeks"/> eintragen.</para>
+        /// gelieferten Tages in <paramref name="weeks"/> eintragen und beim Runden verschobene Zeit in <see cref="DayPlan.Deferred"/>
+        /// ablegen.</para>
         /// </summary>
         private static IEnumerable<DayPlan> PlanDays(Dictionary<DateTime, List<Entry>> byDay, DateTime? lastAllowedDay,
             Func<DateTime, bool> isNonWorkingDay, WeekBudget weeks, RoundingMode roundingMode)
@@ -649,6 +655,7 @@ namespace Zeitmanagement.Helpers
                 {
                     plan.Entries = own;
                     yield return plan;
+                    pending = plan.Deferred;
                     continue;
                 }
 
@@ -659,7 +666,10 @@ namespace Zeitmanagement.Helpers
                     plan.Entries = SplitAt(own, CutPoint(own, limit), date, reason, out remainder);
                     plan.BreakHandled = true;
                     plan.TakenBreakMin = Gaps(plan.Entries);
-                    plan.Trimmed = RoundLines(plan.Entries, remainder, limit, date, reason, roundingMode);
+                    if (roundingMode == RoundingMode.PerBooking)
+                    {
+                        plan.Trimmed = RoundLines(plan.Entries, remainder, limit, date, reason);
+                    }
                     if (plan.Entries.Count == 0)
                     {
                         // Nicht einmal eine Rundungseinheit passt mehr hinein: Der ganze Tag wartet
@@ -703,7 +713,10 @@ namespace Zeitmanagement.Helpers
                         plan.Entries = all;
                         remainder = new List<Entry>();
                     }
-                    plan.Trimmed = RoundLines(plan.Entries, remainder, limit, date, reason, roundingMode);
+                    if (roundingMode == RoundingMode.PerBooking)
+                    {
+                        plan.Trimmed = RoundLines(plan.Entries, remainder, limit, date, reason);
+                    }
                     plan.CarriedOutMin = Coverage(remainder);
                     pending = remainder;
                     plan.CarriedInMin = Coverage(plan.Entries.Where(e => e.Carried));
@@ -711,6 +724,7 @@ namespace Zeitmanagement.Helpers
                         plan.CarriedInFrom.Add(f);
                 }
                 yield return plan;
+                pending = Append(plan.Deferred, pending);
             }
         }
 
@@ -745,13 +759,21 @@ namespace Zeitmanagement.Helpers
             DateTime? poolMonth = null;
 
             var bookings = inputs.Where(x => x != null && x.EndMin > x.StartMin).ToList();
-            var added = RoundingOptions.AddedMinutesPerBooking(
-                bookings.Select(x => new RoundingItem(x.Project, x.Carrier, x.IsExternal, x.Date, x.StartMin, x.EndMin - x.StartMin, x.RoundingMinutes)).ToList(),
-                roundingMode);
+            // Die Tagessumme wird erst nach der Berechnung des Tages gerundet (RoundDay), die einzelne Buchung schon vorher
+            bool dailyTotal = roundingMode == RoundingMode.DailyTotal;
+            var added = dailyTotal
+                ? new int[bookings.Count]
+                : RoundingOptions.AddedMinutesPerBooking(
+                    bookings.Select(x => new RoundingItem(x.Project, x.Carrier, x.IsExternal, x.Date, x.StartMin, x.EndMin - x.StartMin, x.RoundingMinutes)).ToList(),
+                    roundingMode);
             var byDay = bookings
                 .Select((x, i) => new { x.Date, Entry = ToEntry(x, added[i]) })
                 .GroupBy(x => x.Date.Date)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Entry).OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList());
+            // Zeile und Rundungseinheit je Projekt (auch für Überschuss, dessen Projekt am Tag selbst nicht gebucht hat)
+            var projectInfo = byDay.Values.SelectMany(x => x)
+                .GroupBy(e => e.Project, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Unit).First(), StringComparer.OrdinalIgnoreCase);
 
             DateTime? monthStart = month.HasValue ? new DateTime(month.Value.Year, month.Value.Month, 1) : (DateTime?)null;
             DateTime? monthEnd = monthStart.HasValue ? monthStart.Value.AddMonths(1).AddDays(-1) : (DateTime?)null;
@@ -769,13 +791,19 @@ namespace Zeitmanagement.Helpers
 
                 var entries = plan.Entries.OrderBy(x => x.StartMin).ThenBy(x => x.EndMin).ToList();
                 var day = ComputeDay(plan, entries, pool);
-                ExtendDay(plan, entries, day, pool);
-                weeks.Add(plan.Date, Coverage(entries) + (int)Math.Round(day.SurplusExtendedMin));
+                ExtendBySurplus(plan, entries, day, pool);
+                var timeline = entries;
+                bool rounded = dailyTotal && RoundDay(plan, entries, day, projectInfo);
+                if (rounded) timeline = TimelineOf(day);
+                FinishDay(plan, timeline, day, rounded);
+                weeks.Add(plan.Date, Coverage(timeline) + (int)Math.Round(day.SurplusExtendedMin));
 
                 // Überschuss dieses Tages, der übrig blieb (der Tag war voll), wird an diesem Tag nicht gebucht und einen Tag weitergetragen
                 day.SurplusDeferredMin = pool.Items.Where(i => i.IsNew).Sum(i => i.Minutes);
                 foreach (var item in pool.Items) item.IsNew = false;
                 if (monthStart.HasValue && plan.Date < monthStart.Value) continue; // dient nur Übertrag und Wochenstunden
+                // Nicht einmal eine Rundungseinheit passte mehr hinein: Der ganze Tag wartet auf den nächsten
+                if (rounded && day.Segments.Count == 0 && day.SapTotalMin < 0.5) continue;
 
                 result.Days.Add(day);
                 result.LeftoverMin = pool.Total;
@@ -819,20 +847,272 @@ namespace Zeitmanagement.Helpers
         }
 
         /// <summary>
-        /// Man kann an einem Tag nicht mehr buchen, als man anwesend war: Aufgerundete Zeit, die hinter die reale Arbeitszeit
-        /// (in Lücken oder hinter die letzte Buchung) ragt und nach der Überschneidungsauflösung im SAP tatsächlich gebucht
-        /// werden müsste (extern oder nicht durch den Speicher gedeckter interner Rest), verlängert den Tag
-        /// (<see cref="SapDayResult.RoundingExtendedMin"/>). Die Tagesgrenze (Übertrag auf den Folgetag) wurde bereits mit der
-        /// aufgerundeten Zeit angewendet; gedeckte Aufrundung verlängert den Tag nicht.
-        /// <para>Ebenso wird der Überschuss, der nach der Verrechnung mit interner Zeit noch im Speicher liegt, abgebaut: Der Tag
-        /// wird um ihn verlängert (<see cref="SapDayResult.SurplusExtendedMin"/>), soweit der Tag danach nicht mehr Arbeit hat als
-        /// seine Grenze (<see cref="SapDayResult.LimitMin"/>). Was nicht mehr hineinpasst (Tag oder Woche voll), bleibt im Speicher und
-        /// wird einen Tag weitergetragen: Der nächste Tag mit eigenen Buchungen verrechnet ihn zuerst mit freier interner Zeit und
-        /// verlängert sich um den Rest.</para>
-        /// Ist der Tag dadurch länger als die gemachte Pause erlaubt, wird die nötige Pause ergänzt (wie auf Tagen mit Übertrag).
+        /// Baut den Überschuss ab, der nach der Verrechnung mit interner Zeit noch im Speicher liegt: Der Tag wird um ihn verlängert
+        /// (<see cref="SapDayResult.SurplusExtendedMin"/>), soweit er danach nicht mehr Arbeit hat als seine Grenze
+        /// (<see cref="SapDayResult.LimitMin"/>). Was nicht mehr hineinpasst (Tag oder Woche voll), bleibt im Speicher und wird einen
+        /// Tag weitergetragen: Der nächste Tag mit eigenen Buchungen verrechnet ihn zuerst mit freier interner Zeit und verlängert
+        /// sich um den Rest.
         /// </summary>
-        private static void ExtendDay(DayPlan plan, List<Entry> entries, SapDayResult day, SurplusPool pool)
+        private static void ExtendBySurplus(DayPlan plan, List<Entry> entries, SapDayResult day, SurplusPool pool)
         {
+            // Wurde Zeit verschoben, um volle Einheiten zu buchen, bleibt die Lücke frei: Überschuss füllte sie sonst krumm auf
+            int surplusExt = plan.Trimmed ? 0 : SurplusExtension(entries, plan.LimitMin, pool.Total);
+            if (surplusExt <= 0) return;
+            BookReleased(day, pool.Take(surplusExt));  // die verlängerte Zeit wird im SAP auf die Verursacher gebucht
+            day.PoolEndMin = pool.Total;
+            day.SurplusExtendedMin = surplusExt;
+        }
+
+        /// <summary>Eine Zeile der SAP-Verrechnung an einem Tag, deren Summe keine volle Rundungseinheit ist.</summary>
+        private sealed class OpenLine
+        {
+            public List<SapProjectResult> Projects;
+            public int Unit;
+            public int Minutes;
+            public int Rest => Minutes % Unit;
+        }
+
+        /// <summary>
+        /// Rundet am Ende des Tages je Kostenträger und Typ die Summe dessen, was an diesem Tag zu buchen ist (eigene Zeit,
+        /// Übertrag und abgebauter Überschuss). Der Tag bleibt in seiner Grenze: Jede Zeile behält ihre vollen Einheiten, die
+        /// Zeilen mit der meisten Zeit werden zuerst aufgerundet, solange noch eine Einheit hineinpasst. Bei den übrigen wandert
+        /// der Rest auf den nächsten Arbeitstag (<see cref="DayPlan.Deferred"/>). Rückgabe: ob etwas geändert wurde.
+        /// </summary>
+        private static bool RoundDay(DayPlan plan, List<Entry> entries, SapDayResult day, Dictionary<string, Entry> projectInfo)
+        {
+            // Projekte ohne Rundung zählen auch auf demselben Kostenträger nicht zur Summe
+            var open = day.Projects
+                .Where(p => projectInfo[p.Project].Unit > 0)
+                .GroupBy(p => projectInfo[p.Project].Line)
+                .Select(g => new OpenLine
+                {
+                    Projects = g.ToList(),
+                    Unit = g.Max(p => projectInfo[p.Project].Unit),
+                    Minutes = (int)Math.Round(g.Sum(p => p.BookedMin))
+                })
+                .Where(l => l.Rest != 0)
+                .OrderByDescending(l => l.Minutes)
+                .ThenBy(l => entries.Where(e => l.Projects.Any(p => Same(p.Project, e.Project))).Select(e => e.StartMin).DefaultIfEmpty(int.MaxValue).Min())
+                .ThenBy(l => l.Projects[0].Project, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            if (open.Count == 0) return false;
+
+            // Zuerst zählen überall nur die vollen Einheiten, dann wird verteilt, was bis zur Grenze noch frei ist
+            int total = (int)Math.Round(day.SapTotalMin) - open.Sum(l => l.Rest);
+            var up = new List<OpenLine>();
+            var down = new List<OpenLine>();
+            foreach (var line in open)
+            {
+                if (total + line.Unit <= plan.LimitMin)
+                {
+                    total += line.Unit;
+                    up.Add(line);
+                }
+                else down.Add(line);
+            }
+
+            var reason = plan.LimitMin < MaxDayMinutes ? SapCarryReason.WeekLimit : SapCarryReason.DayLimit;
+            foreach (var line in down)
+                Defer(plan, entries, day, line, projectInfo, reason);
+
+            // Die Zeitleiste wird dabei nie länger als die Grenze des Tages (abgedeckte Zeit zählt zur Anwesenheit, wird aber
+            // nicht gebucht: dann kann vor der gebuchten Zeit die Anwesenheit an die Grenze stoßen)
+            int toPlace = (int)Math.Round(Math.Max(0, plan.LimitMin - Coverage(TimelineOf(day)) - day.SurplusExtendedMin));
+            foreach (var line in up)
+            {
+                int add = line.Unit - line.Rest;
+                var last = day.Segments
+                    .Where(s => !s.IsRounding && line.Projects.Any(p => Same(p.Project, s.Project)))
+                    .OrderByDescending(s => IsBookedSegment(s))
+                    .ThenByDescending(s => s.EndMin)
+                    .FirstOrDefault();
+                var project = line.Projects.FirstOrDefault(p => last != null && Same(p.Project, last.Project))
+                              ?? line.Projects.OrderByDescending(p => p.BookedMin).First();
+                Change(day, project, add);
+                project.RoundedUpMin += add;
+                day.RoundedUpMin += add;
+
+                int place = Math.Min(add, toPlace);
+                toPlace -= place;
+                if (place > 0 && last != null)
+                    PlaceRounding(plan, day, last, project, place);
+            }
+            return true;
+        }
+
+        private static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+        private static bool IsBookedSegment(SapSegment s)
+        {
+            return s.Kind == SapSegmentKind.InternalBooked || (s.Kind == SapSegmentKind.External && !s.IsDonated);
+        }
+
+        /// <summary>Verändert die zu buchende Zeit eines Projekts und die Summen des Tages um <paramref name="minutes"/>.</summary>
+        private static void Change(SapDayResult day, SapProjectResult project, double minutes)
+        {
+            project.BookedMin += minutes;
+            project.GrossMin = Math.Max(0, project.GrossMin + minutes);
+            day.GrossMin = Math.Max(0, day.GrossMin + minutes);
+            if (project.IsExternal) day.ExternalMin += minutes;
+            else
+            {
+                day.InternalBookedMin += minutes;
+                day.InternalGrossMin = Math.Max(0, day.InternalGrossMin + minutes);
+            }
+        }
+
+        /// <summary>
+        /// Nimmt den Rest einer Zeile vom Tag: die zuletzt gebuchte Zeit (zuerst solche, die nicht parallel zu anderem lief),
+        /// und legt sie als übertragene Zeit für den nächsten Arbeitstag bereit.
+        /// </summary>
+        private static void Defer(DayPlan plan, List<Entry> entries, SapDayResult day, OpenLine line,
+            Dictionary<string, Entry> projectInfo, SapCarryReason reason)
+        {
+            int left = line.Rest;
+            while (left > 0)
+            {
+                var segment = day.Segments
+                    .Where(s => IsBookedSegment(s) && s.EndMin - s.StartMin > Eps && line.Projects.Any(p => Same(p.Project, s.Project)))
+                    .OrderByDescending(s => IsExclusive(day, s, Math.Min(left, s.EndMin - s.StartMin)))
+                    .ThenByDescending(s => s.EndMin)
+                    .FirstOrDefault();
+                if (segment == null) break;
+
+                int take = (int)Math.Round(Math.Min(left, segment.EndMin - segment.StartMin));
+                if (take <= 0) break;
+                bool exclusive = IsExclusive(day, segment, take);
+                double end = segment.EndMin;
+                segment.EndMin -= take;
+                if (segment.EndMin - segment.StartMin < Eps) day.Segments.Remove(segment);
+                // Keine Lücke lassen (sie zählte sonst als Pause): alles danach rückt auf
+                if (exclusive) ShiftFrom(day, end, -take);
+
+                var project = line.Projects.First(p => Same(p.Project, segment.Project));
+                Change(day, project, -take);
+                AddDeferred(plan, entries, projectInfo, project, take, reason);
+                left -= take;
+            }
+
+            // Zeit ohne eigenen Abschnitt: am Tag gebuchter Überschuss
+            foreach (var project in line.Projects.OrderByDescending(p => p.SurplusBookedMin))
+            {
+                int take = (int)Math.Round(Math.Min(left, project.BookedMin));
+                if (take <= 0) continue;
+                Change(day, project, -take);
+                project.SurplusBookedMin = Math.Max(0, project.SurplusBookedMin - take);
+                day.SurplusExtendedMin = Math.Max(0, day.SurplusExtendedMin - take);
+                AddDeferred(plan, entries, projectInfo, project, take, reason);
+                left -= take;
+            }
+        }
+
+        private static void AddDeferred(DayPlan plan, List<Entry> entries, Dictionary<string, Entry> projectInfo,
+            SapProjectResult project, int minutes, SapCarryReason reason)
+        {
+            project.DeferredMin += minutes;
+            plan.CarriedOutMin += minutes;
+            var source = entries.Where(e => Same(e.Project, project.Project)).OrderByDescending(e => e.EndMin).FirstOrDefault()
+                         ?? projectInfo[project.Project];
+            var piece = source.Copy().MarkCarried(plan.Date, reason);
+            piece.StartMin = plan.Deferred.Count == 0 ? source.StartMin : plan.Deferred.Max(e => e.EndMin);
+            piece.EndMin = piece.RealEndMin = piece.StartMin + minutes;
+            plan.Deferred.Add(piece);
+        }
+
+        private static bool IsExclusive(SapDayResult day, SapSegment segment, double minutes)
+        {
+            double from = segment.EndMin - minutes;
+            return !day.Segments.Any(o => o != segment && o.StartMin < segment.EndMin - Eps && o.EndMin > from + Eps);
+        }
+
+        /// <summary>Verschiebt alles, was ab <paramref name="from"/> auf der Zeitleiste liegt.</summary>
+        private static void ShiftFrom(SapDayResult day, double from, double delta)
+        {
+            foreach (var s in day.Segments.Where(s => s.StartMin >= from - Eps))
+            {
+                s.StartMin += delta;
+                s.EndMin += delta;
+            }
+            foreach (var s in day.SurplusSpans.Where(s => s.StartMin >= from - Eps))
+            {
+                s.StartMin += delta;
+                s.EndMin += delta;
+            }
+            foreach (var b in day.AddedBreakSpans.Where(b => b.StartMin >= from - Eps))
+                b.StartMin += delta;
+            if (day.AddedBreakSpans.Count > 0)
+                day.AddedBreakStartMin = day.AddedBreakSpans[0].StartMin;
+        }
+
+        /// <summary>
+        /// Legt aufgerundete Zeit auf die Zeitleiste: in die freie Zeit nach der letzten Buchung der Zeile, auf Tagen mit
+        /// Übertrag oder Schnitt ans Ende des Tages (eine ergänzte Pause dahinter rückt mit).
+        /// </summary>
+        private static void PlaceRounding(DayPlan plan, SapDayResult day, SapSegment last, SapProjectResult project, int minutes)
+        {
+            bool atDayEnd = plan.BreakHandled || plan.Deferred.Count > 0;
+            double from = atDayEnd ? day.Segments.Max(s => s.EndMin) : last.EndMin;
+            if (atDayEnd) ShiftFrom(day, from, minutes);
+
+            double left = minutes;
+            while (left > Eps)
+            {
+                var busy = day.Segments.Where(s => s.StartMin <= from + Eps && s.EndMin > from + Eps).ToList();
+                if (busy.Count > 0)
+                {
+                    from = busy.Max(s => s.EndMin);
+                    continue;
+                }
+                double next = day.Segments.Where(s => s.StartMin > from + Eps).Select(s => s.StartMin).DefaultIfEmpty(double.MaxValue).Min();
+                double piece = Math.Min(left, next - from);
+                day.Segments.Add(new SapSegment
+                {
+                    Project = project.Project,
+                    Lane = last.Lane,
+                    StartMin = from,
+                    EndMin = from + piece,
+                    Kind = project.IsExternal ? SapSegmentKind.External : SapSegmentKind.InternalBooked,
+                    IsRounding = true
+                });
+                from += piece;
+                left -= piece;
+            }
+        }
+
+        /// <summary>Die belegte Zeit eines Tages nach dem Runden, aus seinen Abschnitten (in deren Reihenfolge).</summary>
+        private static List<Entry> TimelineOf(SapDayResult day)
+        {
+            return day.Segments.Select(s =>
+            {
+                int start = (int)Math.Round(s.StartMin), end = (int)Math.Round(s.EndMin);
+                return new Entry { StartMin = start, EndMin = end, RealEndMin = s.IsRounding ? start : end };
+            }).ToList();
+        }
+
+        /// <summary>
+        /// Schließt den Tag ab. Man kann an einem Tag nicht mehr buchen, als man anwesend war: Aufgerundete Zeit, die hinter die
+        /// reale Arbeitszeit (in Lücken oder hinter die letzte Buchung) ragt und im SAP tatsächlich gebucht werden muss, verlängert
+        /// den Tag (<see cref="SapDayResult.RoundingExtendedMin"/>), ebenso abgebauter Überschuss. Ist der Tag dadurch länger als
+        /// die gemachte Pause erlaubt, wird die nötige Pause ergänzt (wie auf Tagen mit Übertrag).
+        /// </summary>
+        private static void FinishDay(DayPlan plan, List<Entry> entries, SapDayResult day, bool rounded)
+        {
+            bool moved = plan.Deferred.Count > 0;
+            if (rounded)
+            {
+                // Nur wirklich gearbeitete Abschnitte: aufgerundete haben keine reale Dauer
+                day.LastEndMin = entries.Where(x => x.RealEndMin > x.StartMin).Select(x => x.RealEndMin).DefaultIfEmpty(day.FirstStartMin).Max() + plan.TrailingBreakMin;
+                day.DisplayEndMin = (entries.Count == 0 ? day.FirstStartMin : entries.Max(x => x.EndMin)) + plan.TrailingBreakMin;
+            }
+            if (moved)
+            {
+                var carried = day.Segments.Where(s => s.IsCarried && s.CarriedFrom.HasValue).ToList();
+                day.CarriedInMin = Coverage(TimelineOf(day).Where((e, i) => day.Segments[i].IsCarried));
+                day.CarriedInFrom.Clear();
+                day.CarriedInFrom.AddRange(carried.Select(s => s.CarriedFrom.Value).Distinct().OrderBy(x => x));
+                day.CarriedOutMin = plan.CarriedOutMin;
+            }
+
             var real = RealUnion(entries);
             var extra = new List<int[]>(); // im SAP zu buchende Aufrundung außerhalb der realen Arbeitszeit
             int bookedEnd = 0;
@@ -867,21 +1147,16 @@ namespace Zeitmanagement.Helpers
 
             int sapEnd = Math.Max(day.LastEndMin, bookedEnd + plan.TrailingBreakMin);
 
-            // Überschuss dieses Tages, der noch im Speicher liegt, am selben Tag abbauen: Tag um ihn verlängern
-            // Wurde Zeit verschoben, um volle Einheiten zu buchen, bleibt die Lücke frei: Überschuss füllte sie sonst krumm auf
-            int surplusExt = plan.Trimmed ? 0 : SurplusExtension(entries, plan.LimitMin, pool.Total);
+            int surplusExt = (int)Math.Round(day.SurplusExtendedMin);
             if (surplusExt > 0)
             {
-                BookReleased(day, pool.Take(surplusExt));  // die verlängerte Zeit wird im SAP auf die Verursacher gebucht
-                day.PoolEndMin = pool.Total;
-                day.SurplusExtendedMin = surplusExt;
                 day.SurplusExtendedStartMin = sapEnd;
                 sapEnd += surplusExt;
             }
 
-            // Auf Tagen ohne Übertrag wird die Pause erst durch eine Verlängerung geprüft; auf Tagen mit Übertrag war sie schon
-            // geplant und muss nur nachgezogen werden, wenn die Verlängerung durch Überschuss mehr Pause verlangt.
-            if (plan.BreakHandled ? surplusExt > 0 : (ext > 0 || surplusExt > 0))
+            // Auf Tagen ohne Übertrag wird die Pause erst durch eine Verlängerung oder verschobene Zeit geprüft; auf Tagen mit
+            // Übertrag war sie schon geplant und muss nur nachgezogen werden, wenn der Tag danach noch länger wurde.
+            if (plan.BreakHandled ? (surplusExt > 0 || rounded) : (ext > 0 || surplusExt > 0 || moved))
             {
                 int net = Math.Min(MaxDayMinutes, Coverage(entries) + surplusExt);
                 int required = RequiredBreakMinutes(net);
@@ -1048,7 +1323,10 @@ namespace Zeitmanagement.Helpers
                         pool.Add(entries[k].Project, entries[k].BookingId, len);
                         day.SurplusGeneratedMin += len;
                     }
+                    int first = day.Segments.Count;
                     AddSegment(day, entries[k], laneOf[k], a, z, SapSegmentKind.External);
+                    if (k != carrier)
+                        for (int i = first; i < day.Segments.Count; i++) day.Segments[i].IsDonated = true;
                 }
 
                 if (ext.Count >= 1)

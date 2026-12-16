@@ -208,7 +208,7 @@ namespace Zeitmanagement.Tests
         }
 
         [Fact]
-        public void Rounded_external_booking_covers_more_parallel_internal_time()
+        public void Daily_total_is_rounded_after_parallel_internal_time_is_resolved()
         {
             // extern 09:00-09:10, intern 09:05-09:20 (ohne Rundung)
             var plain = OneDay(
@@ -217,43 +217,41 @@ namespace Zeitmanagement.Tests
             Assert.Equal(5, plain.CoveredByExternalMin);
             Assert.Equal(10, plain.InternalBookedMin);
 
-            // extern auf 15 aufgerundet: 09:00-09:15 deckt 10 Minuten der internen Zeit ab
+            // Die Aufrundung der Tagessumme deckt nichts zusätzlich ab: sie kommt erst am Ende dazu
             var rounded = OneDay(
                 In("Ext", true, M(9, 0), M(9, 10), 15),
                 In("Int", false, M(9, 5), M(9, 20), 0));
-            Assert.Equal(10, rounded.CoveredByExternalMin);
-            Assert.Equal(5, rounded.InternalBookedMin);
+            Assert.Equal(5, rounded.CoveredByExternalMin);
+            Assert.Equal(10, rounded.InternalBookedMin);
             Assert.Equal(15, rounded.ExternalMin);
+            Assert.Equal(M(9, 25), rounded.SapEndMin);
 
-            var intSegments = rounded.Segments.Where(s => s.Project == "Int").OrderBy(s => s.StartMin).ToList();
-            Assert.Equal(SapSegmentKind.InternalCoveredByExternal, intSegments[0].Kind);
-            Assert.Equal(M(9, 5), intSegments[0].StartMin);
-            Assert.Equal(M(9, 15), intSegments[0].EndMin);
-            // die interne Zeit ist reale Zeit des internen Projekts: nicht als Aufrundung gekennzeichnet
-            Assert.All(intSegments, s => Assert.False(s.IsRounding));
-            Assert.Contains(rounded.Segments, s => s.Project == "Ext" && s.IsRounding && s.StartMin == M(9, 10) && s.EndMin == M(9, 15));
+            Assert.All(rounded.Segments.Where(s => s.Project == "Int"), s => Assert.False(s.IsRounding));
+            Assert.Contains(rounded.Segments, s => s.Project == "Ext" && s.IsRounding && s.StartMin == M(9, 20) && s.EndMin == M(9, 25));
         }
 
         [Fact]
-        public void Rounded_surplus_is_carried_to_later_internal_time()
+        public void Only_really_parallel_time_becomes_surplus()
         {
             var day = OneDay(
                 In("ExtA", true, M(9, 0), M(9, 2), 15),
                 In("ExtB", true, M(9, 0), M(9, 15), 0),
                 In("Int", false, M(10, 0), M(10, 30), 0));
 
-            Assert.Equal(15, day.SurplusGeneratedMin);
-            Assert.Equal(15, day.CoveredBySurplusMin);
-            Assert.Equal(15, day.InternalBookedMin);
+            Assert.Equal(2, day.SurplusGeneratedMin);
+            Assert.Equal(2, day.CoveredBySurplusMin);
+            Assert.Equal(28, day.InternalBookedMin);
         }
 
         [Fact]
         public void Padding_that_ends_in_a_covered_part_is_split_at_the_real_end()
         {
             // intern 09:00-09:10 @15 (auf 09:15), extern 09:12-09:30: die Aufrundung liegt teils unter externer Zeit
-            var day = OneDay(
+            var day = PerBooking(new[]
+            {
                 In("Int", false, M(9, 0), M(9, 10), 15),
-                In("Ext", true, M(9, 12), M(9, 30), 0));
+                In("Ext", true, M(9, 12), M(9, 30), 0)
+            }).Days.Single();
 
             var intSegs = day.Segments.Where(s => s.Project == "Int").OrderBy(s => s.StartMin).ToList();
             Assert.Equal(15, intSegs.Sum(s => s.EndMin - s.StartMin));
@@ -272,9 +270,11 @@ namespace Zeitmanagement.Tests
                 In("B", true, M(9, 10), M(9, 20), 0));
             Assert.Equal(1, plain.LaneCount);
 
-            var rounded = OneDay(
+            var rounded = PerBooking(new[]
+            {
                 In("A", true, M(9, 0), M(9, 2), 15),
-                In("B", true, M(9, 10), M(9, 20), 0));
+                In("B", true, M(9, 10), M(9, 20), 0)
+            }).Days.Single();
             Assert.Equal(2, rounded.LaneCount);
             var laneA = rounded.Segments.First(s => s.Project == "A").Lane;
             var laneB = rounded.Segments.First(s => s.Project == "B").Lane;

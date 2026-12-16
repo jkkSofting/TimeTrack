@@ -53,8 +53,10 @@ namespace Zeitmanagement.Helpers
     {
         public static readonly IReadOnlyList<ChangelogRelease> Releases = new[]
         {
-            new ChangelogRelease("2026.51.1", new DateTime(2026, 12, 14), "",
-                Behoben("Übertragene Zeit brachte krumme Werte in „Im SAP buchen“ (zum Beispiel 4:32 h trotz 15-Minuten-Rundung), weil die 10-Stunden-Grenze minutengenau geschnitten hat. Jetzt werden eigene Buchungen und Übertrag eines Kostenträgers zusammengezählt und einmal aufgerundet. Passt das nicht mehr in den Tag, wird abgerundet: Der Tag bleibt dann etwas unter 10 Stunden (oder deinen Wochenstunden) und der Rest geht auf den nächsten Tag mit Buchungen. Bereits abgehakte SAP-Zeilen, deren Zeit sich dadurch ändert, erscheinen wieder als offen.")),
+            new ChangelogRelease("2026.51.1", new DateTime(2026, 12, 16), "",
+                Verbessert("Rundung auf die Tagessumme: Gerundet wird jetzt erst am Ende des Tages. Die SAP-Verrechnung rechnet den Tag mit deinen echten Zeiten, zählt je Kostenträger alles zusammen, was an diesem Tag zu buchen ist (samt übertragener Zeit), und rundet diese Summe auf. Die aufgerundete Zeit deckt dadurch keine parallele interne Zeit mehr ab und erzeugt keinen Überschuss."),
+                Verbessert("Passen nicht mehr alle Aufrundungen in die 10 Stunden (oder deine Wochenstunden), behält jeder Kostenträger seine vollen Einheiten, und aufgerundet wird zuerst der mit der meisten Zeit. Der Rest der anderen wandert auf den nächsten Tag mit Buchungen und wird dort vor dem Runden dazugezählt (Hinweis „passt nicht mehr: nächster Tag“). Bereits abgehakte SAP-Zeilen, deren Zeit sich dadurch ändert, erscheinen wieder als offen."),
+                Behoben("Die Aufrundung einer Buchung überlappte die nächste und wurde dann wie parallele Arbeit behandelt: Die Zeile des Kostenträgers blieb krumm (zum Beispiel 9:20 h statt 9:30 h). Übertragene Zeit brachte wegen der minutengenauen 10-Stunden-Grenze ebenfalls krumme Werte.")),
 
             new ChangelogRelease("2026.51.0", new DateTime(2026, 12, 14), "Höchste Arbeitsstunden pro Woche, Rundung auf die Tagessumme",
                 Neu("Unter „Einstellungen“ → „Arbeitszeit & Kalender“ legst du fest, wie viele Stunden du höchstens pro Woche arbeiten darfst. Ab Werk sind es 48."),

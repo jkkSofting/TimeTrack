@@ -243,13 +243,13 @@ namespace Zeitmanagement.Tests
 
         // ---------- Der Überschuss wird beim Verursacher gebucht, wenn er verrechnet wird ----------
 
-        /// <summary>Mo: A extern 10 h; B extern 1 Minute parallel, auf 15 Minuten aufgerundet = 15 min Überschuss auf einem vollen Tag.</summary>
+        /// <summary>Mo: A extern 10 h; B extern 15 Minuten parallel = 15 min Überschuss auf einem vollen Tag.</summary>
         private static SapBookingInput[] FullDayWithParallelProject(DateTime day)
         {
             return new[]
             {
                 In("A", true, 8, 0, 18, 0, day),
-                In("B", true, 17, 0, 17, 1, day, 15)
+                In("B", true, 17, 0, 17, 15, day)
             };
         }
 
@@ -268,7 +268,7 @@ namespace Zeitmanagement.Tests
             var a = d.Projects.Single(p => p.Project == "A");
             Assert.Equal(600, a.BookedMin);
             var b = d.Projects.Single(p => p.Project == "B");
-            Assert.Equal(15, b.GrossMin);               // gearbeitet und aufgerundet
+            Assert.Equal(15, b.GrossMin);               // gearbeitet
             Assert.Equal(0, b.BookedMin);
             Assert.Equal(15, b.SurplusDonatedMin);
             Assert.Equal(15, r.LeftoverMin);

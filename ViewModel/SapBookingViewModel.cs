@@ -485,6 +485,7 @@ namespace Zeitmanagement.ViewModel
                     CoveredBySurplusMin = g.Sum(p => p.CoveredBySurplusMin),
                     DiscardedMin = g.Sum(p => p.DiscardedMin),
                     RoundedUpMin = g.Sum(p => p.RoundedUpMin),
+                    DeferredMin = g.Sum(p => p.DeferredMin),
                     SurplusDonatedMin = g.Sum(p => p.SurplusDonatedMin),
                     SurplusBookedMin = g.Sum(p => p.SurplusBookedMin)
                 }))
@@ -498,6 +499,8 @@ namespace Zeitmanagement.ViewModel
             if (p.CoveredBySurplusMin > 0.5) notes.Add($"−{Fmt(p.CoveredBySurplusMin)} durch Speicher");
             if (p.DiscardedMin > 0.5) notes.Add($"−{Fmt(p.DiscardedMin)} verworfen");
             if (p.RoundedUpMin > 0.5) notes.Add($"+{Fmt(p.RoundedUpMin)} aufgerundet");
+            // Nur in den Tageskarten: in der Monatssumme ist die Zeit am Folgetag schon enthalten
+            if (p.DeferredMin > 0.5) notes.Add($"−{Fmt(p.DeferredMin)} passt nicht mehr: nächster Tag");
             // Überschuss (parallel zu einem anderen externen Projekt) wird erst gebucht, wenn er verrechnet wird: am selben oder einem späteren Tag
             double surplusNet = p.SurplusBookedMin - p.SurplusDonatedMin;
             if (surplusNet < -0.5) notes.Add($"−{Fmt(-surplusNet)} Überschuss: wird später gebucht");
